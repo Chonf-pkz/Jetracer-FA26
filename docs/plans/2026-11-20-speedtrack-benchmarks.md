@@ -19,7 +19,7 @@ Architecture: PC-only training modules export ONNX plus versioned manifests. A P
 
 ## Phase 0 — reproducible project and interfaces
 
-- [x] Create branch `codex/speedtrack-benchmarks` and ignore local artifacts.
+- [x] Work on `main` per the user preference, retain separate phase commits and ignore local artifacts.
 - [x] Define the model manifest and shared prediction contract in documentation.
 - [x] Verify baseline notebook and dataset inventory without modifying the source data.
 - [x] Commit the plan and contracts.
@@ -69,4 +69,4 @@ Files: `README.md`, `docs/benchmark-protocol.md`, `docs/phase-status.md`.
 - [x] Run full relevant tests, notebook/template parity, Python 3.6 runtime parsing and whitespace checks.
 - [x] Review the whole change and fix important findings.
 - [x] Commit usage instructions and verification evidence with summary and description; leave real accuracy/Nano/track results explicitly unavailable until the user runs them.
-- [x] Leave a reviewable branch ready for GitHub; report the commit list and any remaining hardware-only verification.
+- [x] Keep the separate phase commits on main ready for GitHub; report the commit list and remaining hardware-only verification.

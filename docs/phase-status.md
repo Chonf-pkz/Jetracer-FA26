@@ -1,6 +1,6 @@
 # Trạng thái Speedtrack — 20/11/2026
 
-Nhánh: `codex/speedtrack-benchmarks`. Smartcity nằm ngoài đợt triển khai này.
+Nhánh: `main`. Giữ nguyên các commit theo phase, không squash và không dùng nhánh codex riêng. Smartcity nằm ngoài đợt triển khai này.
 
 | Phase | Kết quả | Commit |
 |---|---|---|
@@ -8,7 +8,7 @@ Nhánh: `codex/speedtrack-benchmarks`. Smartcity nằm ngoài đợt triển kha
 | 1 | Ba kiến trúc, train/config, annotations, weak supervision và export | `a1f042a` |
 | 2 | Runtime Nano, offline evaluation, lưu metrics và comparison | `6cd3694` |
 | 3 | Notebook chọn model, vòng đời benchmark và cell visualization | `f55679d` |
-| 4 | README, protocol, lệnh tự train và bằng chứng kiểm tra | Commit tài liệu chứa file này |
+| 4 | README, protocol, lệnh tự train và bằng chứng kiểm tra | `c6d3d78` |
 
 Mỗi commit có summary và description. Không commit dataset, checkpoint,
 model export, mask đề xuất hoặc recordings.
