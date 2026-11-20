@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.ipynb_checkpoints/
+dataset/
+checkpoints/
+models/
+*.onnx
+*.pth
+*.engine
+records/
+reports/
+annotations/proposals/
+.local/
