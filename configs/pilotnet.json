@@ -1,0 +1,16 @@
+{
+  "model": "pilotnet",
+  "pretrained": false,
+  "epochs": 30,
+  "batch_size": 64,
+  "learning_rate": 0.0003,
+  "weight_decay": 0.0001,
+  "patience": 7,
+  "augmentation": true,
+  "balanced_sampling": true,
+  "cache_images": true,
+  "cache_max_mb": 512,
+  "seed": 42,
+  "min_throttle": 0.05,
+  "label_lookahead": 0
+}

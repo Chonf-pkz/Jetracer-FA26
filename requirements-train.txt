@@ -1,0 +1,8 @@
+# PC-only dependencies. Install the CUDA PyTorch build appropriate for your GPU
+# separately when required; Nano inference uses requirements-runtime.txt.
+numpy>=1.24,<3
+opencv-python>=4.10
+torch==2.6.0
+torchvision==0.21.0
+onnx>=1.15
+onnxruntime>=1.17
