@@ -148,6 +148,7 @@ def plot_comparison(paths):
     labels = [str(row.get('model', {}).get('model_id', '?')) + '\n' +
               str(row.get('run_id', '?'))[-8:] for row in rows]
     figure, axes = plt.subplots(2, 3, figsize=(15, 8), squeeze=False)
+    palette = plt.rcParams['axes.prop_cycle'].by_key()['color']
     metrics = [
         ('Effective FPS (inter-frame)', lambda row: row.get('effective_fps'), axes[0, 0]),
         ('Callback-to-command p95 (ms)',
@@ -161,7 +162,9 @@ def plot_comparison(paths):
             if value is None:
                 axis.text(index, 0, 'unknown', ha='center', va='bottom')
             else:
-                axis.bar(index, value)
+                axis.bar(index, value, color=palette[index % len(palette)])
+                if value == 0:
+                    axis.plot(index, 0, 'o', color=palette[index % len(palette)], markersize=3)
         axis.set_xticks(list(range(len(labels))))
         axis.set_xticklabels(labels, fontsize=8)
         axis.set_title(title)
@@ -171,11 +174,11 @@ def plot_comparison(paths):
         samples = _sample_frames(row['run_dir'])
         if samples:
             axes[1, 1].plot([sample[0] for sample in samples], [sample[1] for sample in samples],
-                            label=labels[index].replace('\n', ' '))
+                            label=labels[index].replace('\n', ' '), color=palette[index % len(palette)])
         lap_times = row.get('lap_times_s')
         if lap_times:
             axes[1, 2].plot(range(1, len(lap_times) + 1), lap_times, 'o-',
-                            label=labels[index].replace('\n', ' '))
+                            label=labels[index].replace('\n', ' '), color=palette[index % len(palette)])
         elif lap_times is None:
             axes[1, 2].text(0.02, 0.9 - index * 0.15, labels[index].replace('\n', ' ') + ': unknown',
                             transform=axes[1, 2].transAxes, fontsize=8)
