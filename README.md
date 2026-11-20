@@ -107,6 +107,11 @@ foreach ($modelId in $modelIds) {
 
 Export kiểm tra PyTorch/ONNX Runtime trên ba tensor, lưu IR/opset thực tế và
 SHA256. Đầu ra mỗi model là `model.onnx`, `manifest.json`, `split.json`.
+Steering được so sánh trực tiếp; segmentation so sánh xác suất sau sigmoid với
+`rtol=2e-4`, `atol=2e-5` và yêu cầu mask tại ngưỡng `0.5` trùng từng pixel.
+Sai số logits thô vẫn được lưu riêng trong manifest. Nếu từng gặp lỗi export
+segmentation trên tensor phẳng, cập nhật bản sửa rồi chạy lại lệnh export model
+đó; dùng lại `best.pt`, không cần train lại. Xem [cách xác thực export](docs/export-validation.md).
 `reports/<model>/report.json` và `predictions.csv` chứa MAE/RMSE, zero-steering
 baseline, prediction coverage, lỗi geometry và provenance. MAE segmentation
 chỉ trên frame geometry dự đoán được: phải đọc **coverage/failures** cùng MAE.

@@ -28,6 +28,10 @@ model export, mask đề xuất hoặc recordings.
   Artifact ở `reports/verification/` chỉ dùng kiểm tra bố cục, không phải benchmark.
 - Đã review và kiểm thử các tình huống inference chậm, ghi đĩa chậm, STOP,
   chuyển model/mode, lỗi từ model cũ, watchdog và chạy lại dashboard.
+- Bản sửa export segmentation: 15 kiểm thử liên quan đã qua, gồm 7 regression
+  mới. Xác thực xác suất và mask, giữ sai số logits thô trong manifest; xem
+  [nguyên nhân và bằng chứng](export-validation.md). Đây là lượt kiểm tra riêng
+  sau bộ 84 kiểm thử ban đầu.
 
 ## Dữ liệu và việc bạn tự chạy
 
@@ -45,15 +49,17 @@ Các lệnh tự train, export, đánh giá và copy sang Nano nằm trong READM
 Checkpoint chẩn đoán bị ngắt từ lượt trước được giữ trong `.local/diagnostics/`,
 không nằm ở đường dẫn model bàn giao hoặc trong Git.
 
-Chưa có checkpoint hoàn chỉnh hay kết quả accuracy/lap time của cuộc thi được
-công bố. Bạn cần tự train, export, rồi ghi 1–3 lượt chạy thật trên Nano để cell
-cuối hiển thị các kết quả đó. Thời gian vòng/chạm vạch/can thiệp cần người đánh
-dấu; không có quan sát thì giá trị là unknown.
+Hiện đã có checkpoint do bạn train cho cả ba model. Bản sửa export dùng lại
+checkpoint segmentation hiện có; không chạy training mới. Chưa công bố kết quả
+accuracy/lap time của cuộc thi. Bạn cần đánh giá offline và ghi 1–3 lượt chạy
+thật trên Nano để cell cuối hiển thị metrics live. Thời gian vòng/chạm vạch/can
+thiệp cần người đánh dấu; không có quan sát thì giá trị là unknown.
 
 ## Các lệnh kiểm tra
 
 ```powershell
 python -m pytest tests/test_training_data.py tests/test_training_models.py tests/test_training_train.py tests/test_annotations.py -q
+python -m unittest tests.test_export_validation tests.test_training_models tests.test_training_evaluate -v
 python -m pytest tests/test_runtime_models.py tests/test_benchmark_runs.py tests/test_training_evaluate.py -q
 python -m pytest tests/test_notebook.py tests/test_notebook_safety.py -q
 python generate_notebook.py

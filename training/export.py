@@ -11,6 +11,32 @@ from .data import preprocessing_for, sha256_file
 from .models import build_model
 
 
+PARITY_RTOL = 2e-4
+PARITY_ATOL = 2e-5
+
+
+def validate_output_agreement(actual, expected, output_shape, segmentation=False, threshold=0.5):
+    """Validate runtime-visible parity, retaining raw-logit drift for diagnostics."""
+    actual, expected = np.asarray(actual), np.asarray(expected)
+    if actual.shape != tuple(output_shape) or expected.shape != tuple(output_shape):
+        raise ValueError("Export output shape must match {}".format(tuple(output_shape)))
+    if not np.isfinite(actual).all() or not np.isfinite(expected).all():
+        raise ValueError("Both PyTorch and ONNX outputs must be finite before postprocessing")
+    result = {"max_absolute_error": float(np.max(np.abs(actual - expected)))}
+    if segmentation:
+        # Match runtime.predictor exactly. Conv/BN FP32 reassociation can move
+        # saturated logits without materially changing boundary probabilities.
+        actual = 1.0 / (1.0 + np.exp(-np.clip(actual, -80, 80)))
+        expected = 1.0 / (1.0 + np.exp(-np.clip(expected, -80, 80)))
+        result["max_probability_error"] = float(np.max(np.abs(actual - expected)))
+        mismatches = int(np.count_nonzero((actual >= threshold) != (expected >= threshold)))
+        result["threshold_mismatch_count"] = mismatches
+        if mismatches:
+            raise AssertionError("Export changed {} pixels at mask threshold {}".format(mismatches, threshold))
+    np.testing.assert_allclose(actual, expected, rtol=PARITY_RTOL, atol=PARITY_ATOL, equal_nan=False)
+    return result
+
+
 def export_model(model, model_name, output_dir, training=None):
     import onnx
     import onnxruntime as ort
@@ -21,6 +47,10 @@ def export_model(model, model_name, output_dir, training=None):
     segmentation = model_name == "lane_segmentation"
     output_name = "mask_logits" if segmentation else "steering"
     shape = (1, 3, preprocessing["height"], preprocessing["width"])
+    output_shape = (1, 1, shape[2], shape[3]) if segmentation else (1, 1)
+    segmentation_config = dict(threshold=0.5, roi_top_fraction=0.5, min_rows=4,
+                               min_boundary_width_fraction=0.1, max_boundary_width_fraction=0.95,
+                               lookahead_fraction=0.65, steering_gain=1.0)
     model = model.cpu().eval()
     example = torch.from_numpy(np.random.default_rng(42).normal(size=shape).astype(np.float32))
     onnx_path = output / "model.onnx"
@@ -29,13 +59,24 @@ def export_model(model, model_name, output_dir, training=None):
     onnx.checker.check_model(str(onnx_path))
     ir_version = onnx.load(str(onnx_path)).ir_version
     session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    maximum_error = 0.0
-    for value in (example, torch.zeros(shape), torch.ones(shape)):
+    probes = []
+    for name, value in (("seeded_normal", example), ("zeros", torch.zeros(shape)), ("ones", torch.ones(shape))):
         with torch.no_grad():
             expected = model(value).numpy()
         actual = session.run([output_name], {"input": value.numpy()})[0]
-        np.testing.assert_allclose(actual, expected, rtol=2e-4, atol=2e-5)
-        maximum_error = max(maximum_error, float(np.max(np.abs(actual - expected))))
+        metrics = validate_output_agreement(actual, expected, output_shape, segmentation,
+                                            segmentation_config["threshold"])
+        probes.append(dict(name=name, **metrics))
+    validation = dict(onnxruntime_version=ort.__version__, providers=session.get_providers(),
+                      validation_domain="segmentation_probabilities" if segmentation else "normalized_steering",
+                      rtol=PARITY_RTOL, atol=PARITY_ATOL,
+                      max_absolute_error=max(probe["max_absolute_error"] for probe in probes),
+                      opset=13, ir_version=ir_version, input_shape=list(shape), output_shape=list(output_shape),
+                      probes=probes)
+    if segmentation:
+        validation.update(max_probability_error=max(probe["max_probability_error"] for probe in probes),
+                          threshold=segmentation_config["threshold"],
+                          threshold_mismatch_count=sum(probe["threshold_mismatch_count"] for probe in probes))
     display_names = {"pilotnet": "PilotNet steering", "mobilenet_v3_small": "MobileNetV3-Small steering",
                      "lane_segmentation": "MobileNetV3-Small lane boundaries"}
     display_name = display_names[model_name]
@@ -46,13 +87,9 @@ def export_model(model, model_name, output_dir, training=None):
                     onnx_sha256=sha256_file(onnx_path), input_name="input", output_name=output_name,
                     preprocessing=preprocessing, steering={"scale": 1.0, "sign": 1.0},
                     training=training or {},
-                    export_validation=dict(onnxruntime_version=ort.__version__, providers=session.get_providers(),
-                                           max_absolute_error=maximum_error, opset=13, ir_version=ir_version, input_shape=list(shape),
-                                           output_shape=list(expected.shape)))
+                    export_validation=validation)
     if segmentation:
-        manifest["segmentation"] = dict(threshold=0.5, roi_top_fraction=0.5, min_rows=4,
-                                        min_boundary_width_fraction=0.1, max_boundary_width_fraction=0.95,
-                                        lookahead_fraction=0.65, steering_gain=1.0)
+        manifest["segmentation"] = segmentation_config
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
