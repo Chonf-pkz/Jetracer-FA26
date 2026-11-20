@@ -30,13 +30,29 @@ Xem [trạng thái](docs/phase-status.md) và [kế hoạch](docs/plans/2026-11-
 
 Các lệnh dưới đây để bạn tự chạy; không tự động train khi mở notebook.
 Môi trường đã kiểm tra: Python 3.12, PyTorch 2.6.0, torchvision 0.21.0.
-Cài bản PyTorch CUDA phù hợp với PC trước nếu cần, rồi:
+Với GPU NVIDIA trên PC, cài đúng CUDA wheel trước rồi cài các thư viện còn lại.
+Nếu dùng Conda, activate môi trường train trước khi chạy các lệnh này. Lệnh
+`pip install -r requirements-train.txt` riêng lẻ không chuyển bản PyTorch CPU
+đã có sang CUDA.
 
 ```powershell
+python -m pip install -r requirements-cuda124.txt
 python -m pip install -r requirements-train.txt
+python -c "import sys, torch; print(sys.executable); print(torch.__version__, torch.version.cuda, torch.cuda.is_available()); assert torch.cuda.is_available(), 'Python hiện tại chưa dùng được CUDA'"
 $datasetDir = 'E:\CODE\Personal\JetRacer\FA26\Jetracer-FA26\dataset\track_lane_dataset\dataset_steering'
 $splitFile = 'configs/speedtrack-split.json'
 ```
+
+`requirements-cuda124.txt` chọn rõ `torch==2.6.0+cu124` và
+`torchvision==0.21.0+cu124` theo [cặp phiên bản chính thức của PyTorch](https://pytorch.org/get-started/previous-versions/#v260).
+Cài file này riêng để CUDA index không áp dụng sang các thư viện khác. Máy chỉ
+dùng CPU có thể bỏ qua file CUDA và chạy với `--device cpu`.
+
+Nếu gặp `CUDA requested but unavailable`, kiểm tra kết quả lệnh trên trong chính
+terminal đang train. `2.6.0+cpu` và `torch.version.cuda = None` nghĩa là interpreter
+đó đang dùng CPU wheel. `sys.executable` giúp phát hiện việc VS Code/Conda dùng
+Python khác với Python đã cài CUDA. Chọn đúng interpreter hoặc cài file CUDA
+trong đúng môi trường, kiểm tra lại rồi chạy lệnh train cũ; không cần đổi model.
 
 Chạy từ thư mục project chứa `training/`. Split đã có cho 6 session ngày 19/11/2026:
 3.253 frame train, 1.104 validation và 1.092 test sau khi chỉ giữ MANUAL chạy tiến.
