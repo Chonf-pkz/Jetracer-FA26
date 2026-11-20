@@ -15,8 +15,8 @@ Notebook hợp nhất điều khiển tay cầm, tự lái, camera và recorder.
 Mặc định `COLLECTION_ONLY = True`: chỉ cần notebook và thư viện phần cứng để
 thu dataset với driver phần cứng sẵn có, chưa cần `runtime/`, PyTorch,
 ONNX Runtime hoặc model.
-Chạy tất cả các cell theo thứ tự từ trên xuống, kể cả cell thứ ba để tạo thư
-mục lưu dữ liệu; **cell cuối cùng** hiển thị dashboard tương tác.
+Chạy đầy đủ các mục setup **1–3** để khởi tạo phần cứng và thư mục lưu dữ liệu.
+Mục **4** hiển thị dashboard tương tác; mục **5** cuối notebook so sánh kết quả.
 Sau khi export, upload `runtime/` và `models/`, đặt `COLLECTION_ONLY = False`,
 rồi chọn model và bấm **Nạp model** trong dashboard. Mọi lần nạp đều đưa xe về STOP.
 Tab **Benchmark** ghi một lượt chạy cho model hiện tại: bắt đầu ở vạch xuất phát,
