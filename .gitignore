@@ -13,3 +13,5 @@ records/
 reports/
 annotations/proposals/
 .local/
+reports_rerun/
+notes/
