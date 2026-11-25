@@ -57,6 +57,23 @@ def test_operator_markers_produce_laps_and_contacts_only_if_observed(tmp_path):
     assert summary['observation_note'].startswith('Operator')
 
 
+def test_speed_from_lap_length_needs_observed_laps_and_a_length(tmp_path):
+    from runtime.benchmark import BenchmarkRun
+    run = BenchmarkRun(tmp_path, model(), {'lap_length_m': 12.0}, event_observation=True)
+    for stamp in (1, 5, 11):
+        run.event('lap', time_s=stamp)
+    speed = run.finish()['measured_speed']
+    assert speed['per_lap_mps'] == [3.0, 2.0]
+    assert speed['mean_mps'] == pytest.approx(2.5)
+    assert speed['best_mps'] == 3.0
+    unobserved = BenchmarkRun(tmp_path, model(), {'lap_length_m': 12.0})
+    assert unobserved.finish()['measured_speed'] is None
+    unknown = BenchmarkRun(tmp_path, model(), {'lap_length_m': None}, event_observation=True)
+    unknown.event('lap', time_s=1)
+    unknown.event('lap', time_s=3)
+    assert unknown.finish()['measured_speed'] is None
+
+
 def test_incomplete_and_malformed_runs_do_not_hide_complete_runs(tmp_path):
     from runtime.benchmark import BenchmarkRun
     from runtime.comparison import list_runs, compare_runs

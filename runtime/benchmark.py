@@ -284,6 +284,16 @@ class BenchmarkRun(object):
                         lap_times.append(timestamp - last_lap)
                         clean_laps += int(not dirty)
                     last_lap, dirty = timestamp, False
+        measured_speed = None
+        lap_length = _numeric(self.metadata['settings'].get('lap_length_m'))
+        if observed and lap_length and lap_length > 0 and lap_times:
+            speeds = [lap_length / seconds for seconds in lap_times if seconds > 0]
+            if speeds:
+                measured_speed = {'source': 'lap_length_m / operator-marked lap time',
+                                  'lap_length_m': lap_length,
+                                  'per_lap_mps': speeds,
+                                  'mean_mps': sum(speeds) / len(speeds),
+                                  'best_mps': max(speeds)}
         span = (last_frame_time - first_time) if count > 1 else None
         interval_summary = intervals.summary()
         return {'schema_version': 1, 'run_id': self.run_id, 'state': 'finished',
@@ -305,7 +315,7 @@ class BenchmarkRun(object):
                 'event_observation': observed,
                 'observation_note': ('Operator-observed events; first lap marker establishes the timing baseline'
                                      if observed else 'Unknown: operator event observation was disabled'),
-                'measured_speed': None,
+                'measured_speed': measured_speed,
                 'measurement_scope': self.metadata['measurement_scope'],
                 'model': copy.deepcopy(self.metadata['model']),
                 'settings': copy.deepcopy(self.metadata['settings'])}

@@ -209,6 +209,8 @@ def _comparison_html(rows):
                ('Interventions', lambda row: row.get('interventions')),
                ('Complete laps', lambda row: row.get('lap_count')),
                ('Clean laps', lambda row: row.get('clean_laps')),
+               ('Mean speed (m/s, from lap time)', lambda row: (row.get('measured_speed') or {}).get('mean_mps')),
+               ('Best lap speed (m/s)', lambda row: (row.get('measured_speed') or {}).get('best_mps')),
                ('Providers', lambda row: row.get('model', {}).get('providers')),
                ('ONNX SHA256', lambda row: row.get('model', {}).get('onnx_sha256')),
                ('Manifest SHA256', lambda row: row.get('model', {}).get('manifest_sha256')),
@@ -221,7 +223,7 @@ def _comparison_html(rows):
     body += '</table>'
     if rows[0]['comparison_warnings']:
         body += '<p><strong>Configuration differs:</strong> ' + html.escape(', '.join(rows[0]['comparison_warnings'])) + '. These runs are not directly comparable.</p>'
-    body += '<p>Unknown means unavailable, not zero. Operator event observation is required for contact and clean-lap counts. Timings cover software only. Throttle is a normalized motor command, not measured speed.</p>'
+    body += '<p>Unknown means unavailable, not zero. Operator event observation is required for contact and clean-lap counts. Timings cover software only. Throttle is a normalized motor command, not measured speed; speed appears only when the track lap length was entered and laps were operator-marked.</p>'
     if any(row.get('metadata', {}).get('manifest', {}).get('training', {}).get('supervision') ==
            'weak_proposed_masks' for row in rows):
         body += '<p><strong>Weak supervision:</strong> segmentation was trained with generated, unreviewed masks. This does not establish reviewed lane-boundary accuracy.</p>'
