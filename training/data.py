@@ -45,13 +45,59 @@ def preprocessing_for(model_name):
                 std=[0.5] * 3 if pilot else [0.229, 0.224, 0.225])
 
 
-def load_samples(dataset_dir, min_throttle=0.05, label_lookahead=0, session_names=None):
+FLAG_EXCLUDED_KINDS = ("line_contact", "bad")
+
+
+def read_flag_events(session_dir):
+    """Operator flags recorded next to labels.csv; absent file means no flags.
+
+    Each event is (elapsed_seconds, kind, lap_index). Lap markers have kind "lap".
+    """
+    path = Path(session_dir) / "flags.csv"
+    if not path.is_file():
+        return []
+    events = []
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        for row in csv.DictReader(handle):
+            try:
+                elapsed = float(row["elapsed_seconds"])
+                lap = int(float(row.get("lap_index") or 0))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if math.isfinite(elapsed):
+                events.append((elapsed, (row.get("kind") or "").strip(), lap))
+    return events
+
+
+def flag_report(dataset_dir):
+    """Per-session counts of flags and clean/dirty laps (no files are changed)."""
+    report = {}
+    for labels in sorted(Path(dataset_dir).glob("*/labels.csv")):
+        events = read_flag_events(labels.parent)
+        flagged = [event for event in events if event[1] in FLAG_EXCLUDED_KINDS]
+        laps = {event[2] for event in events if event[1] == "lap"} | {0}
+        dirty = {event[2] for event in flagged}
+        report[labels.parent.name] = dict(flags=len(flagged), laps=len(laps), dirty_laps=len(dirty & laps),
+                                          clean_laps=len(laps - dirty))
+    return report
+
+
+def load_samples(dataset_dir, min_throttle=0.05, label_lookahead=0, session_names=None,
+                 flag_before=2.0, flag_after=1.0, clean_laps_only=False):
     """Only MANUAL forward rows are usable; lookahead cannot cross a rejected row.
 
     The last `label_lookahead` rows of every contiguous forward segment are
     excluded because no valid future expert command exists for those images.
     No label smoothing is performed.
+
+    Rows flagged by the operator (a non-empty `flag` column, or within
+    `flag_before`/`flag_after` seconds of a `line_contact`/`bad` event in
+    flags.csv) are excluded; the lead time covers reaction delay after the
+    contact happened. `clean_laps_only` additionally drops every row from a lap
+    that contains any such flag. Sessions without flags behave exactly as before.
     """
+    if flag_before < 0 or flag_after < 0:
+        raise ValueError("flag_before and flag_after must be non-negative")
     if not math.isfinite(min_throttle) or min_throttle <= 0:
         raise ValueError("min_throttle must be positive")
     if label_lookahead < 0:
@@ -74,6 +120,24 @@ def load_samples(dataset_dir, min_throttle=0.05, label_lookahead=0, session_name
             if not required.issubset(reader.fieldnames or []):
                 raise ValueError("Missing required columns in " + str(session / "labels.csv"))
             segment = []
+            events = [event for event in read_flag_events(session) if event[1] in FLAG_EXCLUDED_KINDS]
+            dirty_laps = {event[2] for event in events}
+
+            def flagged(row):
+                if (row.get("flag") or "").strip():
+                    return True
+                try:
+                    elapsed = float(row.get("elapsed_seconds") or "nan")
+                except ValueError:
+                    elapsed = float("nan")
+                if math.isfinite(elapsed) and any(t - flag_before <= elapsed <= t + flag_after for t, _, _ in events):
+                    return True
+                if clean_laps_only and dirty_laps:
+                    try:
+                        return int(float(row.get("lap_index") or 0)) in dirty_laps
+                    except ValueError:
+                        return False
+                return False
 
             def flush():
                 for index in range(max(0, len(segment) - label_lookahead)):
@@ -92,7 +156,8 @@ def load_samples(dataset_dir, min_throttle=0.05, label_lookahead=0, session_name
                 usable = (row["control_mode"].strip().upper() == "MANUAL"
                           and math.isfinite(throttle) and throttle >= min_throttle
                           and math.isfinite(steering) and -1 <= steering <= 1
-                          and str(row.get("safety_stop", "false")).lower() not in ("true", "1"))
+                          and str(row.get("safety_stop", "false")).lower() not in ("true", "1")
+                          and not flagged(row))
                 if not usable:
                     flush()
                     continue
@@ -306,7 +371,8 @@ def main(argv=None):
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"split_file": str(output), "session_counts": counts, "split": split}, indent=2))
+    print(json.dumps({"split_file": str(output), "session_counts": counts, "split": split,
+                      "flags": flag_report(args.dataset_dir)}, indent=2))
 
 
 if __name__ == "__main__":

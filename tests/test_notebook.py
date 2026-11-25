@@ -269,16 +269,29 @@ class LiveInferenceNotebookTests(unittest.TestCase):
                 self.assertEqual(namespace["_state"]["mode"], "STOP")
                 self.assertEqual(namespace["car"].throttle, 0.0)
 
+                # Hiệu chỉnh góc: STOP giữ lái đứng yên với ga 0, MANUAL xoá giữ.
+                namespace["calibration_level"].value = 0.5
+                namespace["_calibration_apply"]()
+                namespace["_on_camera_frame"]({"new": frame.copy()})
+                self.assertAlmostEqual(namespace["car"].steering, 0.5)
+                self.assertEqual(namespace["car"].throttle, 0.0)
+
                 namespace["_state"]["gamepad_connected"] = True
                 namespace["_set_mode"]("MANUAL")
+                self.assertIsNone(namespace["_state"]["calibration_steering"])
+                self.assertEqual(namespace["car"].steering, 0.0)
+                self.assertFalse(namespace["_mark_record_event"]("line_contact"))
                 namespace["car"].steering = 0.45
                 namespace["car"].throttle = 0.25
                 namespace["record_video"].value = True
                 namespace["_start_recording"]()
                 self.assertTrue(namespace["_record"]["active"])
+                self.assertFalse(namespace["btn_flag_contact"].disabled)
+                self.assertTrue(namespace["_mark_record_event"]("line_contact"))
 
                 namespace["_on_camera_frame"]({"new": frame.copy()})
                 namespace["_stop_recording"]()
+                self.assertTrue(namespace["btn_flag_contact"].disabled)
 
                 sessions = list(dataset_root.glob("session_*"))
                 self.assertEqual(len(sessions), 1)
@@ -286,9 +299,14 @@ class LiveInferenceNotebookTests(unittest.TestCase):
                     rows = list(csv.DictReader(handle))
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0]["control_mode"], "MANUAL")
-                self.assertEqual(rows[0]["frame_id"], "1")
+                self.assertEqual(rows[0]["frame_id"], "2")  # frame 1 là frame STOP lúc hiệu chỉnh
                 self.assertEqual(rows[0]["video_frame_index"], "0")
                 self.assertEqual(rows[0]["record_dropped_frames"], "0")
+                self.assertEqual(rows[0]["flag"], "line_contact")
+                self.assertEqual(rows[0]["lap_index"], "0")
+                with (sessions[0] / "flags.csv").open(newline="") as handle:
+                    flag_rows = list(csv.DictReader(handle))
+                self.assertEqual([row["kind"] for row in flag_rows], ["line_contact"])
                 self.assertGreaterEqual(
                     float(rows[0]["control_latency_seconds"]), 0.0
                 )

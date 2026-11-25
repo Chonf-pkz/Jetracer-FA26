@@ -163,6 +163,29 @@ Mỗi lượt lưu `run.json`, `frames.csv`, `events.csv`, `summary.json` trong
 chụp lại. Khác cấu hình hoặc thay contract/weights dưới cùng model ID sẽ hiện
 cảnh báo so sánh. Xem [benchmark protocol](docs/benchmark-protocol.md).
 
+## Đo lại góc lái và thu dataset sạch
+
+**Đo góc (tab "Góc lái")**: để xe đứng yên ở STOP, chọn lệnh −1, −0.5, 0, +0.5, +1,
+bấm *Đặt lái*, đo góc bánh trước thật rồi nhập và *Ghi điểm*; cuối cùng *Tính + lưu*
+ra `calibration/steering.json` (góc hết cỡ, lệch tâm, RMSE). Cột
+`steering_angle_est_deg` của lần record sau dùng giá trị này. Đổi sai số model sang độ:
+
+```powershell
+python -m training.evaluate --model-dir <model> --dataset-dir <dataset> --split-file <split.json> --output-dir <out> --steering-max-deg 26.4
+```
+
+Báo cáo có thêm `steering_degrees` (MAE/RMSE/bias/p95 theo độ). Lệch tâm khác 0 nghĩa
+là lệnh 0 chưa đưa bánh về thẳng; chỉnh trim cơ khí trước khi thu dataset mới.
+
+**Thu dataset sạch (tab Record)**: một người lái bằng tay cầm, một người ngồi cạnh
+bấm **Chạm vạch** (nút Y) ngay khi bánh chạm/đè vạch, **Hết vòng** (nút X) khi qua
+vạch xuất phát, **Frame xấu** khi frame hỏng. Mỗi phiên có thêm `flags.csv` và cột
+`flag`, `lap_index` trong `labels.csv`. `training.data.load_samples` tự loại frame từ
+2 giây trước đến 1 giây sau mỗi flag (`flag_before`, `flag_after`); đặt
+`clean_laps_only=True` để loại cả vòng có flag. Phiên cũ không có flag chạy như trước.
+`python -m training.data` in thêm số flag và vòng sạch/bẩn mỗi phiên. Lưu ý:
+`flags.csv` không nằm trong hash provenance, nên đừng sửa tay giữa lúc train và evaluate.
+
 ## Kiểm thử và chỉnh notebook
 
 ```powershell

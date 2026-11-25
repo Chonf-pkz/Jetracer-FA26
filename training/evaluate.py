@@ -32,9 +32,13 @@ def steering_metrics(truth, predictions):
                 zero_baseline_rmse=float(np.sqrt(np.mean(truth ** 2))))
 
 
-def evaluate(model_dir, dataset_dir, split_file, output_dir, annotations_file=None, partition="test", limit=None):
+def evaluate(model_dir, dataset_dir, split_file, output_dir, annotations_file=None, partition="test", limit=None,
+             steering_max_deg=None):
     from runtime.geometry import NoLaneDetectedError, mask_to_steering, validate_geometry_config
     from runtime.registry import ModelRegistry
+    from runtime.steering_calibration import angle_error_degrees
+    if steering_max_deg is not None and not 1.0 <= steering_max_deg <= 60.0:
+        raise ValueError("steering_max_deg must be between 1 and 60 degrees")
 
     model_dir = Path(model_dir).resolve()
     if not (model_dir / "manifest.json").is_file():
@@ -131,6 +135,8 @@ def evaluate(model_dir, dataset_dir, split_file, output_dir, annotations_file=No
                   session_csv_sha256=csv_hashes, providers=providers, training=provenance,
                   sample_limit=limit, eligible_frames=len(selected), prediction_coverage=len(predictions) / len(selected),
                   failures=dict(failures), steering=metrics, all_frames_zero_baseline=baseline,
+                  steering_degrees=(angle_error_degrees(metrics, steering_max_deg)
+                                    if steering_max_deg is not None else None),
                   segmentation=dict(reviewed_mask_count=len(image_ious), foreground_iou=(intersection / union if union else 1.0) if image_ious else None,
                                     mean_image_iou=float(np.mean(image_ious)) if image_ious else None,
                                     reviewed_mask_provenance=reviewed_provenance,
@@ -156,10 +162,12 @@ def main(argv=None):
     parser.add_argument("--annotations", help="Reviewed original-image-size boundary mask CSV; proposals are excluded")
     parser.add_argument("--partition", choices=("test", "validation"), default="test")
     parser.add_argument("--limit", type=int, help="Explicit subset for smoke checks; omitted for final evaluation")
+    parser.add_argument("--steering-max-deg", type=float,
+                        help="Measured full-lock wheel angle (see calibration/steering.json); adds MAE/bias in degrees")
     args = parser.parse_args(argv)
     try:
         report = evaluate(args.model_dir, args.dataset_dir, args.split_file, args.output_dir,
-                          args.annotations, args.partition, args.limit)
+                          args.annotations, args.partition, args.limit, args.steering_max_deg)
     except (ValueError, FileNotFoundError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2))

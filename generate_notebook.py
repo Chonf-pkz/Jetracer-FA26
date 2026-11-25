@@ -23,6 +23,9 @@ Tab **Benchmark** ghi một lượt chạy cho model hiện tại: bắt đầu 
 đánh dấu vòng/chạm vạch/can thiệp bằng nút. Chỉ bật xác nhận quan sát khi có người
 ghi đầy đủ các sự kiện; thiếu quan sát sẽ được hiển thị là chưa biết, không phải 0.
 **Cell cuối** đọc kết quả đã lưu để chọn và so sánh 1–3 lượt chạy, chạy lại tùy ý.
+Tab **Góc lái** đo lại góc bánh thật theo lệnh lái để đổi sai số model sang độ.
+Khi record dataset, nút **Chạm vạch/Hết vòng** (hoặc Y/X trên tay cầm) đánh flag
+để training loại frame không sạch.
 
 Quy tắc an toàn:
 
@@ -357,7 +360,20 @@ _watchdog_stop = threading.Event()
 PREVIEW_FPS = 12.0
 PREVIEW_JPEG_QUALITY = 65
 DATASET_JPEG_QUALITY = 90
-STEERING_MAX_DEG = 30.0
+CALIBRATION_PATH = PROJECT_ROOT / "calibration" / "steering.json"
+steering_calibration = None
+try:
+    import runtime.steering_calibration as steering_calibration
+except ImportError:
+    pass  # COLLECTION_ONLY có thể chưa upload runtime/; dùng góc mặc định.
+STEERING_MAX_DEG = (
+    steering_calibration.load_max_deg(CALIBRATION_PATH)
+    if steering_calibration is not None else 30.0
+)
+FLAG_HOLD_SECONDS = 1.0   # frame sau khi bấm flag cũng mang nhãn flag
+FLAG_MIN_INTERVAL = 0.30  # chống bấm đúp
+GAMEPAD_FLAG_BUTTON = 3   # Y: chạm vạch
+GAMEPAD_LAP_BUTTON = 2    # X: hết vòng
 MODEL_INSTABILITY_STOP = 0.95
 MODEL_INSTABILITY_STOP_FRAMES = 8
 MODEL_INSTABILITY_RESUME = 0.60
@@ -382,6 +398,7 @@ _state = {
     "shutdown": False,
     "last_command_time": time.monotonic(),
     "last_benchmark_preview": 0.0,
+    "calibration_steering": None,
 }
 
 _record = {
@@ -407,9 +424,17 @@ _record = {
     "stop_event": None,
     "dropped_frames": 0,
     "worker_error": "",
+    "flags_file": None,
+    "flags_writer": None,
+    "lap_index": 0,
+    "flag_count": 0,
+    "flag_kind": "",
+    "flag_until": 0.0,
+    "last_flag_time": 0.0,
 }
 
 _gamepad_observers = []
+_calibration_points = []
 
 
 # ------------------------------------------------------------
@@ -446,6 +471,10 @@ btn_load_model = widgets.Button(
 )
 model_status = widgets.HTML(value="<b>Model:</b> chưa nạp; AUTO đã khóa")
 benchmark_track = widgets.Text(value="speedtrack", description="Track")
+benchmark_lap_length = widgets.BoundedFloatText(
+    value=0.0, min=0.0, max=1000.0, step=0.1, description="Dài vòng (m)",
+    layout=widgets.Layout(width="260px"),
+)
 benchmark_observed = widgets.Checkbox(
     value=False, description="Có người ghi đầy đủ vòng/chạm vạch/can thiệp",
     indent=False,
@@ -513,6 +542,39 @@ btn_snapshot = widgets.Button(
     description="📸 LƯU FRAME RAW",
     layout=widgets.Layout(width="190px", height="42px"),
 )
+btn_flag_contact = widgets.Button(
+    description="🚩 Chạm vạch (Y)", button_style="warning", disabled=True,
+    layout=widgets.Layout(width="190px", height="42px"),
+)
+btn_flag_bad = widgets.Button(
+    description="⚠️ Frame xấu", disabled=True,
+    layout=widgets.Layout(width="150px", height="42px"),
+)
+btn_flag_lap = widgets.Button(
+    description="🏁 Hết vòng (X)", button_style="info", disabled=True,
+    layout=widgets.Layout(width="170px", height="42px"),
+)
+flag_status = widgets.HTML(
+    value="<b>🚩 Flag:</b> bấm khi đang record; frame quanh lúc chạm sẽ bị loại khi train"
+)
+calibration_level = widgets.Dropdown(
+    options=[("-1.0", -1.0), ("-0.5", -0.5), ("0.0 (giữa)", 0.0), ("+0.5", 0.5), ("+1.0", 1.0)],
+    value=0.0, description="Lệnh lái",
+    layout=widgets.Layout(width="260px"),
+)
+btn_cal_apply = widgets.Button(
+    description="Đặt lái (xe đứng yên)", layout=widgets.Layout(width="210px"),
+)
+calibration_measured = widgets.BoundedFloatText(
+    value=0.0, min=-60.0, max=60.0, step=0.5, description="Góc đo (độ)",
+    layout=widgets.Layout(width="260px"),
+)
+btn_cal_add = widgets.Button(description="Ghi điểm", button_style="success")
+btn_cal_fit = widgets.Button(description="Tính + lưu", button_style="info")
+btn_cal_clear = widgets.Button(description="Xoá điểm")
+calibration_status = widgets.HTML(
+    value="<b>Góc lái:</b> đang dùng ±{:.1f}° ở lệnh ±1.0".format(STEERING_MAX_DEG)
+)
 event_output = widgets.Output(
     layout=widgets.Layout(
         border="1px solid #ddd", height="150px", overflow="auto"
@@ -557,6 +619,7 @@ def _sync_benchmark_controls():
     auto_max_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
     auto_min_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
     benchmark_track.disabled = busy or stopped
+    benchmark_lap_length.disabled = busy or stopped
     benchmark_observed.disabled = busy or stopped
 
 
@@ -638,6 +701,10 @@ def _start_benchmark(button=None):
         drive_controller.set_throttle_limits(min_limit, max_limit)
         settings = {
             "track_label": benchmark_track.value,
+            "lap_length_m": (
+                float(benchmark_lap_length.value)
+                if float(benchmark_lap_length.value) > 0 else None
+            ),
             "camera_width": CAMERA_WIDTH, "camera_height": CAMERA_HEIGHT,
             "min_throttle": min_limit,
             "max_throttle": max_limit,
@@ -770,6 +837,13 @@ def _connect_gamepad(button=None):
         (gamepad.axes[2], _apply_manual_axes),
         (gamepad.axes[1], _apply_manual_axes),
     ]
+    for button_index, kind in (
+        (GAMEPAD_FLAG_BUTTON, "line_contact"), (GAMEPAD_LAP_BUTTON, "lap"),
+    ):
+        if len(gamepad.buttons) > button_index:
+            callback = _on_gamepad_button(kind)
+            gamepad.buttons[button_index].observe(callback, names="value")
+            _gamepad_observers.append((gamepad.buttons[button_index], callback))
     _state["gamepad_connected"] = True
     gamepad_status.value = (
         "<b style='color:green'>🎮 Tay cầm đã kích hoạt</b> — "
@@ -803,10 +877,22 @@ CSV_FIELDS = [
     "model_instability", "curve_demand", "target_throttle",
     "control_fps", "safety_stop",
     "model_id", "benchmark_run_id", "preprocess_ms", "inference_ms", "postprocess_ms", "total_ms",
+    "flag", "lap_index",
 ]
+FLAG_FIELDS = ["sample_index", "elapsed_seconds", "kind", "lap_index"]
 
 
 def _close_record_files():
+    with _state_lock:
+        flags_file = _record.get("flags_file")
+        _record["flags_file"] = None
+        _record["flags_writer"] = None
+        if flags_file is not None:
+            try:
+                flags_file.flush()
+                flags_file.close()
+            except Exception:
+                pass
     video_writer = _record.get("video_writer")
     if video_writer is not None:
         try:
@@ -920,6 +1006,8 @@ def _write_record_packet(packet):
         "target_throttle": _fmt(telemetry.get("target_throttle"), 6),
         "control_fps": _fmt(telemetry.get("control_fps"), 3),
         "safety_stop": str(bool(telemetry.get("safety_stop", False))),
+        "flag": packet.get("flag", ""),
+        "lap_index": int(packet.get("lap_index", 0)),
     }
     csv_writer = _record.get("csv_writer")
     if csv_writer is not None:
@@ -977,6 +1065,8 @@ def _stop_recording_internal(reason="Đã dừng record"):
         _record["stop_event"] = None
         btn_record_start.disabled = False
         btn_record_stop.disabled = True
+        for flag_button in (btn_flag_contact, btn_flag_bad, btn_flag_lap):
+            flag_button.disabled = True
         record_status.value = (
             "<b>⏹ Đã dừng record</b> — {} mẫu, bỏ {} — {}".format(
                 count, dropped, reason
@@ -1066,6 +1156,14 @@ def _start_recording_impl(button=None):
                     "Không mở được VideoWriter: {}".format(video_path)
                 )
 
+        flags_file = None
+        flags_writer = None
+        if save_dataset or save_log:
+            flags_file = (session_dir / "flags.csv").open("w", newline="")
+            flags_writer = csv.DictWriter(flags_file, fieldnames=FLAG_FIELDS)
+            flags_writer.writeheader()
+            flags_file.flush()
+
         record_start_time = time.monotonic()
         record_queue = queue.Queue(maxsize=8)
         record_stop_event = threading.Event()
@@ -1088,10 +1186,16 @@ def _start_recording_impl(button=None):
             "queue": record_queue, "thread": record_thread,
             "stop_event": record_stop_event, "dropped_frames": 0,
             "worker_error": "",
+            "flags_file": flags_file, "flags_writer": flags_writer,
+            "lap_index": 0, "flag_count": 0, "flag_kind": "",
+            "flag_until": 0.0, "last_flag_time": 0.0,
         })
         record_thread.start()
         btn_record_start.disabled = True
         btn_record_stop.disabled = False
+        for flag_button in (btn_flag_contact, btn_flag_bad, btn_flag_lap):
+            flag_button.disabled = flags_writer is None
+        flag_status.value = "<b>🚩 Flag:</b> vòng 0 — 0 flag"
         record_status.value = (
             "<b style='color:red'>🔴 ĐANG RECORD</b> — {} — {:.1f} FPS".format(
                 _state["mode"], fps
@@ -1108,6 +1212,8 @@ def _start_recording(button=None):
         _close_record_files()
         btn_record_start.disabled = False
         btn_record_stop.disabled = True
+        for flag_button in (btn_flag_contact, btn_flag_bad, btn_flag_lap):
+            flag_button.disabled = True
         record_status.value = (
             "<b style='color:red'>❌ Không thể bắt đầu record:</b> {}"
             .format(error)
@@ -1152,6 +1258,10 @@ def _record_frame_if_due(
             "throttle_gain": float(car.throttle_gain),
             "control_mode": _state["mode"],
             "dropped_frames": int(_record["dropped_frames"]),
+            "flag": (
+                _record["flag_kind"] if frame_time < float(_record["flag_until"]) else ""
+            ),
+            "lap_index": int(_record["lap_index"]),
         }
         record_queue = _record.get("queue")
         if record_queue is None:
@@ -1201,6 +1311,126 @@ def _save_snapshot(button=None):
 
 
 # ------------------------------------------------------------
+# Operator flags: đánh dấu chạm vạch / frame xấu / hết vòng khi thu dataset.
+# Ghi vào flags.csv và cột flag/lap_index của labels.csv; training tự loại
+# các frame quanh lúc chạm (xem training/data.py).
+# ------------------------------------------------------------
+def _refresh_flag_status():
+    flag_status.value = "<b>🚩 Flag:</b> vòng {} — {} flag".format(
+        int(_record["lap_index"]), int(_record["flag_count"])
+    )
+
+
+def _mark_record_event(kind):
+    """Ghi một sự kiện người vận hành vào phiên record hiện tại."""
+    if kind not in ("line_contact", "bad", "lap"):
+        raise ValueError("Loại flag không hợp lệ: {}".format(kind))
+    with _state_lock:
+        writer = _record.get("flags_writer")
+        if not _record["active"] or writer is None:
+            _log("Chưa record dataset/log; flag không được ghi")
+            return False
+        now = time.monotonic()
+        if now - float(_record["last_flag_time"]) < FLAG_MIN_INTERVAL:
+            return False
+        _record["last_flag_time"] = now
+        if kind == "lap":
+            _record["lap_index"] = int(_record["lap_index"]) + 1
+        else:
+            _record["flag_count"] = int(_record["flag_count"]) + 1
+            _record["flag_kind"] = kind
+            _record["flag_until"] = now + FLAG_HOLD_SECONDS
+        try:
+            writer.writerow({
+                "sample_index": int(_record["sample_index"]),
+                "elapsed_seconds": _fmt(now - float(_record["start_time"]), 6),
+                "kind": kind,
+                "lap_index": int(_record["lap_index"]),
+            })
+            _record["flags_file"].flush()
+        except ValueError:
+            return False  # file vừa bị đóng khi dừng record
+        _refresh_flag_status()
+    _log("Đã ghi: {} (vòng {})".format(kind, _record["lap_index"]))
+    return True
+
+
+def _on_gamepad_button(kind):
+    def callback(change):
+        if float(change.get("new") or 0.0) > 0.5:
+            _mark_record_event(kind)
+    return callback
+
+
+# ------------------------------------------------------------
+# Hiệu chỉnh góc lái: đặt lệnh, đo góc bánh thật, fit max_deg.
+# ------------------------------------------------------------
+def _calibration_apply(button=None):
+    with _state_lock:
+        if _state["mode"] != MODE_STOP or _record["active"]:
+            calibration_status.value = (
+                "<b style='color:red'>❌ Chỉ đặt lái khi STOP và không record.</b>"
+            )
+            return
+        _state["calibration_steering"] = float(calibration_level.value)
+        _set_car(float(calibration_level.value), 0.0)
+    calibration_status.value = (
+        "<b>Đã đặt lệnh {:+.2f}</b> (ga 0) — đo góc bánh rồi nhập 'Góc đo'. "
+        "Góc dương = bánh quay cùng phía với lệnh dương.".format(
+            float(calibration_level.value)
+        )
+    )
+
+
+def _calibration_add(button=None):
+    command = float(calibration_level.value)
+    if _state["calibration_steering"] is None or abs(
+        float(_state["calibration_steering"]) - command
+    ) > 1e-9:
+        calibration_status.value = (
+            "<b style='color:red'>❌ Hãy bấm 'Đặt lái' đúng lệnh này trước khi ghi.</b>"
+        )
+        return
+    _calibration_points[:] = [
+        point for point in _calibration_points if abs(point[0] - command) > 1e-9
+    ]
+    _calibration_points.append((command, float(calibration_measured.value)))
+    _calibration_points.sort()
+    calibration_status.value = "<b>Điểm đã ghi:</b> " + ", ".join(
+        "{:+.1f}→{:+.1f}°".format(c, d) for c, d in _calibration_points
+    )
+
+
+def _calibration_fit(button=None):
+    global STEERING_MAX_DEG
+    if steering_calibration is None:
+        calibration_status.value = (
+            "<b style='color:red'>❌ Upload thư mục runtime/ để tính hiệu chỉnh.</b>"
+        )
+        return
+    try:
+        result = steering_calibration.fit_steering_calibration(_calibration_points)
+        steering_calibration.save_calibration(CALIBRATION_PATH, result)
+    except (ValueError, OSError) as error:
+        calibration_status.value = "<b style='color:red'>❌ {}</b>".format(error)
+        return
+    STEERING_MAX_DEG = float(result["max_deg"])
+    calibration_status.value = (
+        "<b style='color:green'>✅ Đã lưu</b> — hết cỡ ±{:.1f}°, lệch tâm {:+.1f}° "
+        "(≈ lệnh {:+.3f}), sai số RMSE {:.2f}° — {}".format(
+            result["max_deg"], result["center_offset_deg"],
+            result["center_offset_command"], result["rmse_deg"], CALIBRATION_PATH,
+        )
+    )
+    _log("Hiệu chỉnh góc lái: ±{:.1f}°".format(STEERING_MAX_DEG))
+
+
+def _calibration_clear(button=None):
+    del _calibration_points[:]
+    calibration_status.value = "<b>Góc lái:</b> đã xoá điểm đo"
+
+
+# ------------------------------------------------------------
 # Mode state machine
 # ------------------------------------------------------------
 def _set_mode(new_mode, reason="", expected_generation=None, require_stale_command=False):
@@ -1222,6 +1452,7 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
         _model_generation += 1
         transition_generation = _model_generation
         _state["mode"] = new_mode
+        _state["calibration_steering"] = None
         _set_car(0.0, 0.0)
         _state["last_command_time"] = time.monotonic()
         if drive_controller is not None:
@@ -1496,7 +1727,11 @@ def _on_camera_frame(change):
                 raw_frame, mode, steering, throttle
             )
         else:
-            steering, throttle = _set_car(0.0, 0.0)
+            # STOP luôn ga 0; chỉ tab Góc lái được giữ lái đứng yên để đo.
+            hold_steering = _state.get("calibration_steering")
+            steering, throttle = _set_car(
+                0.0 if hold_steering is None else hold_steering, 0.0
+            )
             control_applied_time = time.monotonic()
             display_frame = _draw_common_overlay(
                 raw_frame, mode, steering, throttle
@@ -1601,6 +1836,8 @@ def shutdown_dashboard(button=None, release_camera=True):
         btn_snapshot, btn_gamepad_connect, btn_shutdown,
         btn_load_model, btn_benchmark_start, btn_benchmark_finish,
         btn_benchmark_lap, btn_benchmark_contact, btn_benchmark_intervention,
+        btn_flag_contact, btn_flag_bad, btn_flag_lap,
+        btn_cal_apply, btn_cal_add, btn_cal_fit, btn_cal_clear,
     ):
         button_widget.disabled = True
     _update_mode_status("dashboard đã tắt")
@@ -1622,6 +1859,13 @@ btn_auto.on_click(_on_auto)
 btn_record_start.on_click(_start_recording)
 btn_record_stop.on_click(_stop_recording)
 btn_snapshot.on_click(_save_snapshot)
+btn_flag_contact.on_click(lambda button: _mark_record_event("line_contact"))
+btn_flag_bad.on_click(lambda button: _mark_record_event("bad"))
+btn_flag_lap.on_click(lambda button: _mark_record_event("lap"))
+btn_cal_apply.on_click(_calibration_apply)
+btn_cal_add.on_click(_calibration_add)
+btn_cal_fit.on_click(_calibration_fit)
+btn_cal_clear.on_click(_calibration_clear)
 btn_shutdown.on_click(shutdown_dashboard)
 
 
@@ -1668,7 +1912,11 @@ benchmark_panel = widgets.VBox([
         "<p>Latency là thời gian từ callback camera đến lệnh motor; "
         "không phải sensor-to-actuator. Chạm vạch và thời gian vòng cần người đánh dấu.</p>"
     ),
-    benchmark_track, benchmark_observed,
+    benchmark_track, benchmark_lap_length, benchmark_observed,
+    widgets.HTML(
+        "<p>Nhập chiều dài một vòng (đo bằng thước dây theo đường xe chạy) để có "
+        "tốc độ trung bình = chiều dài / thời gian vòng. Để 0 nếu không biết.</p>"
+    ),
     widgets.HBox([btn_benchmark_start, btn_benchmark_finish]),
     widgets.HBox([btn_benchmark_lap, btn_benchmark_contact]),
     btn_benchmark_intervention, benchmark_status,
@@ -1682,6 +1930,30 @@ record_panel = widgets.VBox([
     record_dataset, record_video, record_log, record_fps,
     widgets.HBox([btn_record_start, btn_record_stop, btn_snapshot]),
     record_status,
+    widgets.HTML(
+        "<h4>🚩 Thu dataset sạch</h4>"
+        "<p>Chạy một vòng không chạm vạch. Người ngồi cạnh bấm <b>Chạm vạch</b> "
+        "(hoặc nút Y trên tay cầm) ngay khi bánh chạm/đè vạch, <b>Hết vòng</b> (X) "
+        "khi qua vạch xuất phát. Khi train, các frame từ 2 giây trước đến 1 giây "
+        "sau mỗi flag tự bị loại; có thể loại cả vòng có flag.</p>"
+    ),
+    widgets.HBox([btn_flag_contact, btn_flag_bad, btn_flag_lap]),
+    flag_status,
+])
+calibration_panel = widgets.VBox([
+    widgets.HTML(
+        "<h3>📐 Đo lại góc lái</h3>"
+        "<p>Nhấc xe hoặc để xe đứng yên ở <b>STOP</b>. Chọn lệnh lái, bấm "
+        "<b>Đặt lái</b>, đo góc bánh trước thực tế (thước đo góc hoặc app đo góc), "
+        "nhập rồi bấm <b>Ghi điểm</b>. Đo ít nhất 3 điểm gồm cả hai phía "
+        "(khuyến nghị −1, −0.5, 0, +0.5, +1). Sau đó bấm <b>Tính + lưu</b>.</p>"
+        "<p>Kết quả lưu ở <code>calibration/steering.json</code> và dùng cho "
+        "cột <code>steering_angle_est_deg</code> cùng báo cáo sai số theo độ "
+        "(<code>--steering-max-deg</code> khi evaluate).</p>"
+    ),
+    calibration_level, btn_cal_apply, calibration_measured,
+    widgets.HBox([btn_cal_add, btn_cal_fit, btn_cal_clear]),
+    calibration_status,
 ])
 safety_panel = widgets.VBox([
     widgets.HTML(
@@ -1697,12 +1969,15 @@ safety_panel = widgets.VBox([
     ),
 ])
 
-tabs = widgets.Tab(children=[manual_panel, auto_panel, record_panel, benchmark_panel, safety_panel])
+tabs = widgets.Tab(children=[
+    manual_panel, auto_panel, record_panel, benchmark_panel, calibration_panel, safety_panel,
+])
 tabs.set_title(0, "Manual")
 tabs.set_title(1, "Auto")
 tabs.set_title(2, "Record")
 tabs.set_title(3, "Benchmark")
-tabs.set_title(4, "Safety")
+tabs.set_title(4, "Góc lái")
+tabs.set_title(5, "Safety")
 
 camera_panel = widgets.VBox([
     widgets.HTML("<h3>📷 Camera live</h3>"),
