@@ -100,6 +100,9 @@ class LiveInferenceNotebookTests(unittest.TestCase):
             self.assertIsNone(namespace["backend"])
             self.assertIsNotNone(namespace["registry"])
             self.assertIsInstance(namespace["drive_controller"], AdaptiveDriveController)
+            self.assertEqual(namespace["drive_controller"].max_steering, 0.85)
+            self.assertEqual(namespace["drive_controller"].steering_gain, 1.10)
+            self.assertEqual(namespace["drive_controller"].curve_full_scale, 0.65)
             self.assertTrue(namespace["DATASET_ROOT"].is_dir())
 
     def test_notebook_exposes_model_runs_and_independent_comparison(self):
@@ -160,9 +163,6 @@ class LiveInferenceNotebookTests(unittest.TestCase):
         )
 
     def test_auto_control_is_model_only_and_rate_limited(self):
-        self.assertIn("max_steering=0.85", self.model_cell)
-        self.assertIn("steering_gain=1.10", self.model_cell)
-        self.assertIn("curve_full_scale=0.65", self.model_cell)
         self.assertIn("active_backend.predict(raw_frame)", self.output_cell)
         self.assertIn("drive_controller.update(", self.output_cell)
         self.assertIn("MODEL_INSTABILITY_STOP = 0.95", self.output_cell)

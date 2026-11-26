@@ -73,7 +73,12 @@ def compare_runs(paths):
         row.update({'run_dir': source['run_dir'], 'metadata': source['metadata']})
         row.setdefault('measured_speed', None)
         row['comparison_warnings'] = []
-        configuration = _flatten(source['metadata'].get('settings', {}), 'settings')
+        settings = source['metadata'].get('settings', {})
+        if isinstance(settings, dict):
+            # The policy is the treatment in an RL A/B comparison. The other
+            # settings still need to match, including the actual throttle limits.
+            settings = {key: value for key, value in settings.items() if key != 'throttle_policy'}
+        configuration = _flatten(settings, 'settings')
         configuration.update(_flatten(source['metadata'].get('model', {}).get('providers'), 'model.providers'))
         configuration.update(_flatten(source['metadata'].get('event_observation'), 'event_observation'))
         configurations.append(configuration)
@@ -120,6 +125,17 @@ def _value(value, digits=2):
     return str(value)
 
 
+def _policy_info(settings):
+    candidate = settings.get('throttle_policy')
+    return candidate if isinstance(candidate, dict) else {}
+
+
+def _model_label(model, settings):
+    name = str(model.get('model_id', '?'))
+    mode = _policy_info(settings).get('mode')
+    return '{} [RL {}]'.format(name, mode) if mode in ('shadow', 'active') else name
+
+
 def _sample_frames(directory, limit=1500):
     """Bound plot memory with periodic decimation while preserving time order."""
     samples, stride, count = [], 1, 0
@@ -145,7 +161,7 @@ def plot_comparison(paths):
     """Return a Matplotlib figure; import plotting only when explicitly needed."""
     import matplotlib.pyplot as plt
     rows = compare_runs(paths)
-    labels = [str(row.get('model', {}).get('model_id', '?')) + '\n' +
+    labels = [_model_label(row.get('model', {}), row.get('settings', {})) + '\n' +
               str(row.get('run_id', '?'))[-8:] for row in rows]
     figure, axes = plt.subplots(2, 3, figsize=(15, 8), squeeze=False)
     palette = plt.rcParams['axes.prop_cycle'].by_key()['color']
@@ -174,7 +190,10 @@ def plot_comparison(paths):
         samples = _sample_frames(row['run_dir'])
         if samples:
             axes[1, 1].plot([sample[0] for sample in samples], [sample[1] for sample in samples],
-                            label=labels[index].replace('\n', ' '), color=palette[index % len(palette)])
+                            label=labels[index].replace('\n', ' ') + ' steering', color=palette[index % len(palette)])
+            axes[1, 1].plot([sample[0] for sample in samples], [sample[2] for sample in samples],
+                            label=labels[index].replace('\n', ' ') + ' throttle', color=palette[index % len(palette)],
+                            linestyle='--')
         lap_times = row.get('lap_times_s')
         if lap_times:
             axes[1, 2].plot(range(1, len(lap_times) + 1), lap_times, 'o-',
@@ -182,7 +201,7 @@ def plot_comparison(paths):
         elif lap_times is None:
             axes[1, 2].text(0.02, 0.9 - index * 0.15, labels[index].replace('\n', ' ') + ': unknown',
                             transform=axes[1, 2].transAxes, fontsize=8)
-    axes[1, 1].set(title='Steering command over time', xlabel='Relative monotonic seconds', ylabel='Normalized command')
+    axes[1, 1].set(title='Steering and throttle commands', xlabel='Relative monotonic seconds', ylabel='Normalized command')
     axes[1, 2].set(title='Operator-marked complete lap times', xlabel='Lap after baseline marker', ylabel='Seconds')
     for axis in (axes[1, 1], axes[1, 2]):
         if axis.lines:
@@ -198,7 +217,9 @@ def plot_comparison(paths):
 
 
 def _comparison_html(rows):
-    metrics = [('Model', lambda row: row.get('model', {}).get('model_id')),
+    metrics = [('Model', lambda row: _model_label(row.get('model', {}), row.get('settings', {}))),
+               ('RL throttle mode', lambda row: _policy_info(row.get('settings', {})).get('mode', 'off')),
+               ('RL policy SHA256', lambda row: _policy_info(row.get('settings', {})).get('sha256')),
                ('Supervision', lambda row: row.get('metadata', {}).get('manifest', {}).get('training', {}).get('supervision')),
                ('Finish reason', lambda row: row.get('finish_reason')),
                ('Track', lambda row: row.get('settings', {}).get('track_label')),
@@ -234,7 +255,8 @@ def display_comparison(root):
     from IPython.display import HTML, display
     runs = list_runs(root)
     completed = [run for run in runs if run['state'] == 'finished']
-    options = [(run['run_id'] + ' | ' + str(run['metadata'].get('model', {}).get('model_id', '?')),
+    options = [(run['run_id'] + ' | ' + _model_label(run['metadata'].get('model', {}),
+                                                   run['metadata'].get('settings', {})),
                 run['run_dir']) for run in completed]
     selector = widgets.SelectMultiple(options=options, description='Runs (1-3)',
                                       layout=widgets.Layout(width='95%', height='140px'))

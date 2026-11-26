@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 from datetime import datetime
 from pathlib import Path
 
@@ -116,6 +117,24 @@ class FakeRegistry:
         return self.candidate
 
 
+class FakeThrottlePolicy:
+    def __init__(self, risk=1.0, supported=True):
+        self.risk = risk
+        self.supported = supported
+        self.calls = []
+        self.identity = {"sha256": "synthetic-policy", "min_throttle": 0.20,
+                         "max_throttle": 0.30, "model_id": "pilotnet", "kind": "test"}
+
+    def supports_limits(self, minimum, maximum):
+        return self.supported
+
+    def recommend(self, raw_steering, previous_raw, applied_steering, applied_throttle,
+                  dt, min_throttle, max_throttle):
+        self.calls.append((raw_steering, previous_raw, applied_steering, applied_throttle,
+                           dt, min_throttle, max_throttle))
+        return self.risk
+
+
 def dashboard_source():
     tree = ast.parse((ROOT / "generate_notebook.py").read_text(encoding="utf-8"))
     for statement in tree.body:
@@ -127,13 +146,27 @@ def dashboard_source():
     raise AssertionError("Generator does not contain DASHBOARD source")
 
 
+def model_source(mode="off"):
+    tree = ast.parse((ROOT / "generate_notebook.py").read_text(encoding="utf-8"))
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "MODEL" for target in statement.targets
+        ):
+            source = ast.literal_eval(statement.value)
+            assert 'THROTTLE_POLICY_MODE = "off"' in source
+            return source.replace('THROTTLE_POLICY_MODE = "off"',
+                                  'THROTTLE_POLICY_MODE = "{}"'.format(mode))
+    raise AssertionError("Generator does not contain MODEL source")
+
+
 @pytest.fixture
-def dashboard():
+def dashboard(request):
     # A short basename avoids the Windows MAX_PATH limit after UUID run paths.
     temporary = tempfile.TemporaryDirectory(prefix="nb-")
     tmp_path = Path(temporary.name)
     frame = np.full((360, 640, 3), 60, dtype=np.uint8)
-    backend = FakeBackend()
+    options = getattr(request, "param", {})
+    backend = FakeBackend(options.get("model_id", "fake-steering"))
     candidate = FakeBackend("replacement-steering")
     registry = FakeRegistry(candidate)
     namespace = {
@@ -144,6 +177,8 @@ def dashboard():
         "car": FakeCar(), "camera": FakeCamera(frame),
         "COLLECTION_ONLY": False, "LIVE_BUILD": "SIMULATED_TEST",
         "backend": backend, "registry": registry, "BenchmarkRun": BenchmarkRun,
+        "THROTTLE_POLICY_MODE": options.get("policy_mode", "off"),
+        "throttle_policy": options.get("policy"),
         "drive_controller": AdaptiveDriveController(
             min_throttle=0.0, max_throttle=0.0, steering_rate_limit=2.4,
         ),
@@ -628,3 +663,171 @@ def test_run_snapshots_effective_controller_limits(dashboard):
     assert settings["min_throttle"] == settings["max_throttle"] == 0.15
     assert settings["controller"]["min_throttle"] == 0.15
     assert settings["controller"]["max_throttle"] == 0.15
+
+
+@pytest.mark.parametrize("mode, collection, expected_loads", [
+    ("off", False, 0), ("shadow", False, 1), ("active", False, 1), ("active", True, 0),
+])
+def test_policy_setup_is_opt_in_and_collection_stays_independent(tmp_path, monkeypatch, mode,
+                                                              collection, expected_loads):
+    calls = []
+    policy = FakeThrottlePolicy()
+    class Loader:
+        @staticmethod
+        def load(path):
+            calls.append(path)
+            return policy
+    monkeypatch.setitem(sys.modules, "runtime.throttle_policy", types.SimpleNamespace(ThrottlePolicy=Loader))
+    namespace = {"PROJECT_ROOT": tmp_path, "COLLECTION_ONLY": collection}
+    exec(compile(model_source(mode), "policy_model_setup", "exec"), namespace)
+    assert len(calls) == expected_loads
+    if calls:
+        assert calls == [tmp_path / "models" / "throttle_policy.json"]
+        assert namespace["throttle_policy"] is policy
+    else:
+        assert namespace["throttle_policy"] is None
+
+
+def test_policy_setup_failure_stops_existing_dashboard_before_raising(dashboard, monkeypatch):
+    enter_auto(dashboard)
+    emit_frame(dashboard)
+    assert dashboard["car"].throttle > 0
+    class Loader:
+        @staticmethod
+        def load(path):
+            raise ValueError("Synthetic invalid policy")
+    monkeypatch.setitem(sys.modules, "runtime.throttle_policy", types.SimpleNamespace(ThrottlePolicy=Loader))
+    with pytest.raises(ValueError, match="invalid policy"):
+        exec(compile(model_source("active"), "invalid_policy_model_setup", "exec"), dashboard)
+    assert dashboard["car"].throttle == 0
+    assert dashboard["_state"]["shutdown"]
+    emit_frame(dashboard)
+    assert dashboard["car"].throttle == 0
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "off", "model_id": "pilotnet", "policy": FakeThrottlePolicy()},
+    {"policy_mode": "shadow", "model_id": "pilotnet", "policy": FakeThrottlePolicy()},
+    {"policy_mode": "active", "model_id": "mobilenet_v3_small", "policy": FakeThrottlePolicy()},
+], indirect=True)
+def test_shadow_and_non_pilot_policy_preserve_exact_baseline(dashboard):
+    enter_auto(dashboard)
+    expected = AdaptiveDriveController(min_throttle=0.0, max_throttle=0.0, steering_rate_limit=2.4)
+    expected.set_throttle_limits(0.20, 0.30)
+    baseline = expected.update(0.35, dt=1 / 30)
+    emit_frame(dashboard)
+    assert dashboard["car"].steering == baseline.steering
+    assert dashboard["car"].throttle == baseline.throttle
+    telemetry = dashboard["_state"]["telemetry"]
+    expected_mode = "shadow" if dashboard["THROTTLE_POLICY_MODE"] == "shadow" else "off"
+    assert telemetry["rl_mode"] == expected_mode
+    assert telemetry["rl_risk_applied"] == 0.0
+    assert len(dashboard["throttle_policy"].calls) == int(expected_mode == "shadow")
+    assert expected_mode in dashboard["throttle_policy_status"].value
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy()},
+], indirect=True)
+def test_active_policy_uses_previous_applied_state_resets_and_is_snapshotted(dashboard):
+    enter_auto(dashboard)
+    dashboard["_start_benchmark"]()
+    run = dashboard["_benchmark_run"]
+    emit_frame(dashboard)
+    policy = dashboard["throttle_policy"]
+    assert policy.calls[0][:4] == (0.35, None, 0.0, 0.0)
+    assert dashboard["car"].throttle == 0.20
+    first_applied = (dashboard["car"].steering, dashboard["car"].throttle)
+    emit_frame(dashboard)
+    assert policy.calls[1][1:4] == (0.35,) + first_applied
+    # Editing the setup global alone must not live-toggle the dashboard.
+    dashboard["THROTTLE_POLICY_MODE"] = "off"
+    emit_frame(dashboard)
+    assert dashboard["_state"]["telemetry"]["rl_mode"] == "active"
+    assert dashboard["_state"]["telemetry"]["rl_risk_applied"] == 1.0
+    assert run.metadata["settings"]["throttle_policy"]["mode"] == "active"
+    assert run.metadata["settings"]["throttle_policy"]["sha256"] == "synthetic-policy"
+    dashboard["_set_mode"]("STOP", "test_policy_reset")
+    with (run.run_dir / "frames.csv").open(newline="", encoding="utf8") as handle:
+        extra = json.loads(next(csv.DictReader(handle))["extra_json"])
+    assert extra["rl_mode"] == "active"
+    assert extra["raw_model_steering"] == 0.35
+    assert "filtered_model_steering" in extra and "target_throttle" in extra
+    enter_auto(dashboard)
+    emit_frame(dashboard)
+    assert policy.calls[-1][1:4] == (None, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(supported=False)},
+], indirect=True)
+def test_active_limit_mismatch_stops_but_zero_throttle_warmup_is_allowed(dashboard):
+    dashboard["_set_mode"]("AUTO")
+    emit_frame(dashboard)
+    assert dashboard["_state"]["mode"] == "AUTO"
+    assert dashboard["car"].throttle == 0
+    assert dashboard["throttle_policy"].calls == []
+    dashboard["auto_max_throttle"].value = 0.30
+    dashboard["auto_min_throttle"].value = 0.20
+    emit_frame(dashboard)
+    assert dashboard["_state"]["mode"] == "STOP"
+    assert dashboard["car"].throttle == 0
+    assert "giới hạn" in dashboard["throttle_policy_status"].value.lower()
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(risk=None)},
+], indirect=True)
+def test_unsupported_policy_state_falls_back_and_logs_baseline(dashboard):
+    enter_auto(dashboard)
+    emit_frame(dashboard)
+    telemetry = dashboard["_state"]["telemetry"]
+    assert dashboard["_state"]["mode"] == "AUTO"
+    assert telemetry["rl_status"] == "unsupported_state"
+    assert telemetry["rl_risk_recommendation"] is None
+    assert telemetry["rl_risk_applied"] == 0
+    assert "unsupported" in dashboard["throttle_policy_status"].value
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy()},
+], indirect=True)
+def test_active_policy_cannot_apply_after_stop_during_prediction(dashboard):
+    enter_auto(dashboard)
+    backend, callback = blocked_callback(dashboard)
+    try:
+        dashboard["_set_mode"]("STOP", "test_policy_obsolete_prediction")
+        dashboard["car"].commands.clear()
+    finally:
+        release_callback(backend, callback)
+    assert dashboard["throttle_policy"].calls == []
+    assert all(value == 0 for _, value in dashboard["car"].commands)
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy()},
+], indirect=True)
+def test_policy_observes_safety_overridden_commands_and_visible_training_limits(dashboard, monkeypatch):
+    assert "min 0.200" in dashboard["throttle_policy_status"].value
+    assert "max 0.300" in dashboard["throttle_policy_status"].value
+    enter_auto(dashboard)
+    monkeypatch.setattr(dashboard["drive_controller"], "update", lambda *args, **kwargs:
+                        types.SimpleNamespace(steering=0.5, throttle=0.25, target_throttle=0.25,
+                                              curve_demand=0.4, instability=1.0))
+    dashboard["_state"]["instability_count"] = dashboard["MODEL_INSTABILITY_STOP_FRAMES"] - 1
+    emit_frame(dashboard)
+    assert dashboard["_state"]["safety_stop"]
+    assert dashboard["car"].throttle == dashboard["car"].steering == 0
+    emit_frame(dashboard)
+    assert dashboard["throttle_policy"].calls[-1][2:4] == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(risk=value)}
+    for value in (float("nan"), -0.1, 1.1, True)
+], indirect=True)
+def test_invalid_policy_recommendation_fails_stopped(dashboard):
+    enter_auto(dashboard)
+    emit_frame(dashboard)
+    assert dashboard["_state"]["mode"] == "STOP"
+    assert dashboard["car"].throttle == dashboard["car"].steering == 0

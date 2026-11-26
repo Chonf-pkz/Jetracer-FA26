@@ -279,33 +279,36 @@ print("Steering gain:", float(car.steering_gain))
 MODEL = r'''# ============================================================
 # 3. PREPARE RECORDING PATHS AND OPTIONAL MODEL
 # ============================================================
+# Reinitializing this cell also stops an existing dashboard before replacing
+# its backend/controller or policy configuration. Rerun the dashboard afterward.
+_model_setup_shutdown = globals().get("shutdown_dashboard")
+if callable(_model_setup_shutdown):
+    _model_setup_shutdown(release_camera=False)
+
 MODEL_ROOT = PROJECT_ROOT / "models"
+THROTTLE_POLICY_MODE = "off"  # "off", "shadow", "active"; apply by rerunning setup.
+THROTTLE_POLICY_PATH = MODEL_ROOT / "throttle_policy.json"
+throttle_policy = None
 backend = None
 drive_controller = None
 registry = None
 BenchmarkRun = None
+AUTO_AVAILABLE = False
 if not COLLECTION_ONLY:
     from runtime.registry import ModelRegistry
-    from runtime.controller import AdaptiveDriveController
+    from runtime.controller import AdaptiveDriveController, SPEEDTRACK_CONTROLLER_OPTIONS
     from runtime.benchmark import BenchmarkRun
 
-    registry = ModelRegistry(MODEL_ROOT)
+    if THROTTLE_POLICY_MODE not in ("off", "shadow", "active"):
+        raise ValueError("THROTTLE_POLICY_MODE phải là off, shadow hoặc active")
+    if THROTTLE_POLICY_MODE != "off":
+        from runtime.throttle_policy import ThrottlePolicy
+        # Invalid/missing policy raises before AUTO can be enabled.
+        throttle_policy = ThrottlePolicy.load(THROTTLE_POLICY_PATH)
 
+    registry = ModelRegistry(MODEL_ROOT)
     drive_controller = AdaptiveDriveController(
-        min_throttle=0.0,
-        max_throttle=0.0,
-        max_steering=0.85,
-        steering_gain=1.10,
-        steering_exponent=0.88,
-        dead_zone=0.04,
-        anticipation_gain=0.30,
-        curve_full_scale=0.65,
-        straight_time_constant=0.14,
-        corner_time_constant=0.07,
-        steering_rate_limit=2.40,
-        acceleration_rate=0.18,
-        deceleration_rate=1.20,
-        instability_weight=0.40,
+        min_throttle=0.0, max_throttle=0.0, **SPEEDTRACK_CONTROLLER_OPTIONS
     )
 
 DATASET_ROOT = (
@@ -348,6 +351,14 @@ MODE_STOP = "STOP"
 MODE_MANUAL = "MANUAL"
 MODE_AUTO = "AUTO"
 AUTO_AVAILABLE = not COLLECTION_ONLY and backend is not None and drive_controller is not None
+# Snapshot setup configuration: editing globals cannot toggle a moving dashboard.
+_dashboard_policy_mode = "off" if COLLECTION_ONLY else globals().get("THROTTLE_POLICY_MODE", "off")
+_dashboard_throttle_policy = globals().get("throttle_policy")
+_dashboard_policy_identity = dict(_dashboard_throttle_policy.identity) if _dashboard_throttle_policy is not None else {}
+if _dashboard_policy_mode not in ("off", "shadow", "active"):
+    raise ValueError("THROTTLE_POLICY_MODE phải là off, shadow hoặc active")
+if _dashboard_policy_mode != "off" and _dashboard_throttle_policy is None:
+    raise RuntimeError("Chưa nạp throttle policy; chạy lại các cell setup trước dashboard")
 _model_generation = globals().get("_model_generation", 0)
 _benchmark_run = None
 _benchmark_pending = None
@@ -382,6 +393,9 @@ _state = {
     "shutdown": False,
     "last_command_time": time.monotonic(),
     "last_benchmark_preview": 0.0,
+    "policy_previous_raw": None,
+    "policy_applied_steering": 0.0,
+    "policy_applied_throttle": 0.0,
 }
 
 _record = {
@@ -445,6 +459,7 @@ btn_load_model = widgets.Button(
     description="Nạp model (STOP)", disabled=registry is None,
 )
 model_status = widgets.HTML(value="<b>Model:</b> chưa nạp; AUTO đã khóa")
+throttle_policy_status = widgets.HTML()
 benchmark_track = widgets.Text(value="speedtrack", description="Track")
 benchmark_observed = widgets.Checkbox(
     value=False, description="Có người ghi đầy đủ vòng/chạm vạch/can thiệp",
@@ -551,6 +566,40 @@ def _refresh_models():
         model_status.value = "Không đọc được model: {}".format(error)
 
 
+def _effective_throttle_policy_mode(active_backend):
+    if (COLLECTION_ONLY or active_backend is None
+            or active_backend.manifest.get("model_id") != "pilotnet"
+            or active_backend.manifest.get("approach") != "steering"):
+        return "off"
+    return _dashboard_policy_mode
+
+
+def _throttle_policy_settings(active_backend):
+    mode = _effective_throttle_policy_mode(active_backend)
+    settings = dict(_dashboard_policy_identity) if mode != "off" else {}
+    settings["mode"] = mode
+    return settings
+
+
+def _update_throttle_policy_status(active_backend, status="ready", recommendation=None, applied=0.0):
+    mode = _effective_throttle_policy_mode(active_backend)
+    if mode == "off":
+        detail = "adaptive baseline"
+        if _dashboard_policy_mode != "off":
+            detail += "; policy chỉ dùng cho PilotNet (cấu hình {})".format(_dashboard_policy_mode)
+    else:
+        detail = "{}; risk đề xuất {}, áp dụng {}".format(status, _fmt(recommendation) or "--", _fmt(applied))
+        detail += "; đặt min {}, max {} khi STOP".format(
+            _fmt(_dashboard_policy_identity.get("min_throttle")),
+            _fmt(_dashboard_policy_identity.get("max_throttle")),
+        )
+        detail += "; policy {}".format(str(_dashboard_policy_identity.get("sha256", "unknown"))[:12])
+    throttle_policy_status.value = (
+        "<b>RL ga:</b> {} — {}<br>Đổi mode/path tại cell MODEL rồi chạy lại setup và dashboard."
+        .format(mode, detail)
+    )
+
+
 def _sync_benchmark_controls():
     busy = _benchmark_run is not None or _benchmark_pending is not None
     stopped = _state["shutdown"]
@@ -612,9 +661,11 @@ def _load_selected_model(button=None):
             model_status.value = "<b>Model:</b> {} — {}".format(
                 candidate.manifest.get("display_name", candidate.manifest["model_id"]), ", ".join(candidate.providers)
             )
+            _update_throttle_policy_status(candidate)
             _log("Đã nạp {}; xe vẫn STOP, Auto max throttle = 0".format(model_selector.value))
         except Exception as error:
             _set_car(0.0, 0.0)
+            _update_throttle_policy_status(None)
             model_status.value = "<b>Nạp model thất bại; AUTO khóa:</b> {}".format(error)
             _log("Nạp model thất bại: {}".format(error))
 
@@ -643,13 +694,14 @@ def _start_benchmark(button=None):
             "max_throttle": max_limit,
             "steering_gain": float(car.steering_gain),
             "throttle_gain": float(car.throttle_gain),
-            "steering_controller_gain": 1.10,
-            "steering_rate_limit": 2.40,
+            "steering_controller_gain": drive_controller.steering_gain,
+            "steering_rate_limit": drive_controller.steering_rate_limit,
             "controller": {
                 key: value for key, value in vars(drive_controller).items()
                 if not key.startswith("_") and isinstance(value, (str, int, float, bool))
             },
             "build": LIVE_BUILD,
+            "throttle_policy": _throttle_policy_settings(selected_backend),
         }
         observed = bool(benchmark_observed.value)
     try:
@@ -1231,6 +1283,9 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
         _state["safety_stop"] = False
         _state["last_control_time"] = None
         _state["control_fps"] = 0.0
+        _state["policy_previous_raw"] = None
+        _state["policy_applied_steering"] = 0.0
+        _state["policy_applied_throttle"] = 0.0
         run = _benchmark_run
         _benchmark_run = None
         _benchmark_pending = None
@@ -1380,9 +1435,42 @@ def _on_camera_frame(change):
                 max_throttle = float(auto_max_throttle.value)
                 min_throttle = min(float(auto_min_throttle.value), max_throttle)
                 drive_controller.set_throttle_limits(min_throttle, max_throttle)
+                previous_raw = _state["policy_previous_raw"]
+                previous_steering = _state["policy_applied_steering"]
+                previous_throttle = _state["policy_applied_throttle"]
+                policy_mode = _effective_throttle_policy_mode(active_backend)
+                policy_status = "off"
+                policy_recommendation = None
+                policy_risk = 0.0
+                if policy_mode != "off":
+                    if max_throttle <= 0.0:
+                        policy_status = "zero_throttle_warmup"
+                    elif not _dashboard_throttle_policy.supports_limits(min_throttle, max_throttle):
+                        policy_status = "unsupported_limits"
+                        _update_throttle_policy_status(active_backend, "giới hạn ga không khớp policy")
+                        if policy_mode == "active":
+                            raise RuntimeError("RL active: giới hạn ga không khớp throttle policy; xe STOP")
+                    else:
+                        policy_recommendation = _dashboard_throttle_policy.recommend(
+                            raw_steering, previous_raw, previous_steering, previous_throttle,
+                            control_dt, min_throttle, max_throttle,
+                        )
+                        if policy_recommendation is None:
+                            policy_status = "unsupported_state"
+                        else:
+                            if isinstance(policy_recommendation, (bool, np.bool_)):
+                                raise ValueError("Throttle policy risk phải là số hữu hạn trong [0,1]")
+                            policy_recommendation = float(policy_recommendation)
+                            if not np.isfinite(policy_recommendation) or not 0.0 <= policy_recommendation <= 1.0:
+                                raise ValueError("Throttle policy risk phải là số hữu hạn trong [0,1]")
+                            policy_status = "supported"
+                            if policy_mode == "active":
+                                policy_risk = policy_recommendation
+                controller_options = {"external_risk": policy_risk} if policy_mode == "active" else {}
                 command = drive_controller.update(
                     raw_steering,
                     dt=control_dt,
+                    **controller_options
                 )
                 low_control_fps = (
                     control_fps > 0.0 and control_fps < LOW_CONTROL_FPS
@@ -1429,6 +1517,9 @@ def _on_camera_frame(change):
                     steering, throttle = _set_car(steering_request, applied_throttle)
                     control_applied_time = time.monotonic()
                     _state["last_command_time"] = control_applied_time
+                    _state["policy_previous_raw"] = raw_steering
+                    _state["policy_applied_steering"] = steering
+                    _state["policy_applied_throttle"] = throttle
             display_frame = _draw_common_overlay(
                 raw_frame, mode, steering, throttle
             )
@@ -1457,9 +1548,17 @@ def _on_camera_frame(change):
                     display_frame, "LOW CONTROL FPS - SPEED LIMITED", (8, 94),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 165, 255), 1,
                 )
+            policy_telemetry = {
+                "raw_model_steering": raw_steering, "filtered_model_steering": command.steering,
+                "target_throttle": command.target_throttle,
+                "rl_mode": policy_mode, "rl_status": policy_status,
+                "rl_risk_recommendation": policy_recommendation, "rl_risk_applied": policy_risk,
+                "previous_raw_model_steering": previous_raw,
+                "previous_applied_steering": previous_steering,
+                "previous_applied_throttle": previous_throttle, "control_dt": control_dt,
+            }
+            telemetry.update(policy_telemetry)
             telemetry.update({
-                "raw_model_steering": raw_steering,
-                "filtered_model_steering": command.steering,
                 "model_instability": command.instability,
                 "curve_demand": command.curve_demand,
                 "target_throttle": command.target_throttle,
@@ -1475,7 +1574,7 @@ def _on_camera_frame(change):
             if run is not None:
                 telemetry["benchmark_run_id"] = run.run_id
                 try:
-                    run.record_frame({
+                    frame_metrics = {
                         "frame_id": frame_id, "steering": steering, "throttle": throttle,
                         "preprocess_ms": prediction.get("preprocess_ms", 0.0),
                         "inference_ms": prediction.get("inference_ms", 0.0),
@@ -1483,7 +1582,9 @@ def _on_camera_frame(change):
                         "total_ms": prediction.get("total_ms", 0.0),
                         "callback_to_command_ms": 1000.0 * (control_applied_time - frame_now),
                         "safety_stop": safety_stop,
-                    })
+                    }
+                    frame_metrics.update(policy_telemetry)
+                    run.record_frame(frame_metrics)
                 except RuntimeError:
                     # A concurrent STOP may have detached/finalized this run.
                     if run is _benchmark_run:
@@ -1521,6 +1622,9 @@ def _on_camera_frame(change):
 
         now = time.monotonic()
         if now - _state["last_preview_time"] >= 1.0 / PREVIEW_FPS:
+            if mode == MODE_AUTO:
+                _update_throttle_policy_status(active_backend, policy_status,
+                                               policy_recommendation, policy_risk)
             success, jpeg = cv2.imencode(
                 ".jpg", display_frame,
                 [int(cv2.IMWRITE_JPEG_QUALITY), PREVIEW_JPEG_QUALITY],
@@ -1638,7 +1742,7 @@ manual_panel = widgets.VBox([
     manual_max_throttle, manual_steering_scale,
 ])
 auto_panel = widgets.VBox([
-    model_selector, btn_load_model, model_status,
+    model_selector, btn_load_model, model_status, throttle_policy_status,
     widgets.HTML(
         "<h3>🤖 Tự lái</h3>"
         + (
@@ -1726,6 +1830,7 @@ dashboard = widgets.VBox([
 ])
 
 _state["shutdown"] = False
+_update_throttle_policy_status(backend)
 _set_mode(MODE_STOP, "khởi động an toàn")
 _refresh_models()
 _watchdog_thread = threading.Thread(target=_watchdog_worker, args=(_watchdog_stop,), daemon=True)

@@ -199,3 +199,21 @@ def test_distinct_model_contracts_are_visible_without_false_mismatch(tmp_path):
     for text in ['Manifest SHA256', 'manifest-a', 'manifest-b', 'Preprocessing', 'width', '200',
                  'Steering calibration', 'sign', 'Segmentation geometry', 'steering_gain']:
         assert text in markup
+
+
+def test_rl_policy_is_a_labeled_variant_in_a_matched_comparison(tmp_path):
+    from runtime.benchmark import BenchmarkRun
+    from runtime.comparison import _comparison_html, compare_runs
+
+    identity = {'model_id': 'pilotnet', 'onnx_sha256': 'same-pilotnet', 'providers': ['CPUExecutionProvider']}
+    limits = {'track_label': 'speedtrack', 'min_throttle': 0.2, 'max_throttle': 0.45}
+    baseline = BenchmarkRun(tmp_path, identity, limits)
+    active = BenchmarkRun(tmp_path, identity, dict(limits, throttle_policy={'mode': 'active', 'sha256': 'rl-hash'}))
+    for run in (baseline, active):
+        run.finish()
+
+    rows = compare_runs([baseline.run_dir, active.run_dir])
+    assert rows[0]['comparison_warnings'] == []
+    markup = _comparison_html(rows)
+    assert 'pilotnet [RL active]' in markup
+    assert 'rl-hash' in markup
