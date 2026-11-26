@@ -1,0 +1,3 @@
+# The Jetson image only needs the lockfile; project code and models are mounted at run time.
+*
+!requirements-nano.lock

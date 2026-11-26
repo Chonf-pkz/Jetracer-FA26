@@ -65,10 +65,12 @@ cat > "$OUT/.probe.py" <<'EOF'
 import importlib, sys
 print("python", sys.version.replace("\n", " "))
 print("executable", sys.executable)
+print("OPENBLAS_CORETYPE =", __import__("os").environ.get("OPENBLAS_CORETYPE"))
 for name in ["numpy", "cv2", "onnxruntime", "tensorrt", "pycuda", "torch",
              "jetcam", "jetracer", "adafruit_servokit", "board", "busio",
              "traitlets", "ipywidgets", "matplotlib", "IPython", "notebook",
              "jupyterlab", "PIL"]:
+    print("importing", name, "...", flush=True)
     try:
         m = importlib.import_module(name)
         print("OK      {:<18} {:<14} {}".format(name, str(getattr(m, "__version__", "?")),
@@ -89,8 +91,17 @@ try:
 except Exception as e:
     print("cv2 build info: n/a", e)
 EOF
-run modules.txt "$PY $OUT/.probe.py"
+# Run without and with the OpenBLAS workaround: numpy on Jetson Nano can die
+# with "Illegal instruction" (exit 132) unless OPENBLAS_CORETYPE=ARMV8 is set.
+run modules.txt "env -u OPENBLAS_CORETYPE $PY -u $OUT/.probe.py"
+run modules-openblas-armv8.txt "OPENBLAS_CORETYPE=ARMV8 $PY -u $OUT/.probe.py"
 rm -f "$OUT/.probe.py"
+
+# Where environment tweaks such as OPENBLAS_CORETYPE / LD_PRELOAD are set
+# (only matching lines, never whole files).
+run envsetup.txt "grep -nE 'OPENBLAS|LD_PRELOAD|LD_LIBRARY_PATH|PYTHONPATH|CUDA' ~/.bashrc ~/.profile /etc/environment /etc/profile.d/*.sh 2>/dev/null"
+run envsetup.txt "systemctl cat jetcard_jupyter.service"
+run envsetup.txt "cat /proc/\$(pgrep -f jupyter | head -1)/environ 2>/dev/null | tr '\0' '\n' | grep -E '^(OPENBLAS|LD_PRELOAD|LD_LIBRARY_PATH|PYTHONPATH|PATH|HOME|USER)='"
 
 echo "[5/8] Camera"
 run camera.txt "ls -l /dev/video*"
