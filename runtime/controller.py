@@ -18,6 +18,27 @@ import statistics
 import time
 
 
+# Shared by the Jetson notebook and the PC throttle simulator.
+SPEEDTRACK_CONTROLLER_OPTIONS = {
+    'max_steering': 0.85,
+    'steering_gain': 1.10,
+    'steering_exponent': 0.88,
+    'high_speed_steering_gain': 0.10,
+    'dead_zone': 0.04,
+    'anticipation_gain': 0.30,
+    'curve_full_scale': 0.65,
+    'curve_exponent': 1.35,
+    'straight_time_constant': 0.14,
+    'corner_time_constant': 0.07,
+    'steering_rate_limit': 2.40,
+    'acceleration_rate': 0.18,
+    'deceleration_rate': 1.20,
+    'instability_weight': 0.40,
+    'confidence_weight': 0.55,
+    'history_size': 8,
+}
+
+
 def _clip(value, lower, upper):
     return max(lower, min(upper, float(value)))
 
