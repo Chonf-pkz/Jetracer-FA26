@@ -207,13 +207,29 @@ def test_rl_policy_is_a_labeled_variant_in_a_matched_comparison(tmp_path):
 
     identity = {'model_id': 'pilotnet', 'onnx_sha256': 'same-pilotnet', 'providers': ['CPUExecutionProvider']}
     limits = {'track_label': 'speedtrack', 'min_throttle': 0.2, 'max_throttle': 0.45}
-    baseline = BenchmarkRun(tmp_path, identity, limits)
-    active = BenchmarkRun(tmp_path, identity, dict(limits, throttle_policy={'mode': 'active', 'sha256': 'rl-hash'}))
-    for run in (baseline, active):
+    baseline_sha = '0123456789ab' + '0' * 52
+    candidate_sha = 'fedcba987654' + '0' * 52
+    unobserved = BenchmarkRun(tmp_path, identity, limits)
+    baseline = BenchmarkRun(tmp_path, identity, dict(limits, throttle_policy={
+        'mode': 'active', 'sha256': baseline_sha,
+    }), event_observation=True)
+    candidate = BenchmarkRun(tmp_path, identity, dict(limits, throttle_policy={
+        'mode': 'active', 'sha256': candidate_sha,
+    }), event_observation=True)
+    baseline.event('lap', time_s=0)
+    baseline.event('line_contact', time_s=1)
+    baseline.event('lap', time_s=2)
+    baseline.event('lap', time_s=4)
+    for run in (baseline, candidate, unobserved):
         run.finish()
 
-    rows = compare_runs([baseline.run_dir, active.run_dir])
+    rows = compare_runs([baseline.run_dir, candidate.run_dir])
     assert rows[0]['comparison_warnings'] == []
     markup = _comparison_html(rows)
-    assert 'pilotnet [RL active]' in markup
-    assert 'rl-hash' in markup
+    assert 'pilotnet [RL active 0123456789ab]' in markup
+    assert 'pilotnet [RL active fedcba987654]' in markup
+    assert baseline_sha in markup and candidate_sha in markup
+    assert 'Clean laps (%)</th><td>50.00</td><td>unknown / not measured</td>' in markup
+    assert 'Clean laps (%)</th><td>unknown / not measured</td>' in _comparison_html(
+        compare_runs([unobserved.run_dir])
+    )

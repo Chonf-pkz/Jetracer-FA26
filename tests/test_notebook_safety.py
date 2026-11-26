@@ -759,6 +759,30 @@ def test_active_policy_uses_previous_applied_state_resets_and_is_snapshotted(das
 
 
 @pytest.mark.parametrize("dashboard", [
+    {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(risk=0.0)},
+], indirect=True)
+def test_benchmark_marks_frames_when_fps_limits_applied_throttle(dashboard, monkeypatch):
+    enter_auto(dashboard)
+    dashboard["_start_benchmark"]()
+    run = dashboard["_benchmark_run"]
+    monkeypatch.setattr(dashboard["drive_controller"], "update", lambda *args, **kwargs:
+                        types.SimpleNamespace(steering=0.2, throttle=0.25, target_throttle=0.25,
+                                              curve_demand=0.1, instability=0.0))
+    monkeypatch.setitem(dashboard, "LOW_CONTROL_FPS", 0.0)
+    emit_frame(dashboard)
+    monkeypatch.setitem(dashboard, "LOW_CONTROL_FPS", 1000.0)
+    emit_frame(dashboard)
+    dashboard["_set_mode"]("STOP", "completed")
+
+    with (run.run_dir / "frames.csv").open(newline="", encoding="utf8") as handle:
+        normal, limited = list(csv.DictReader(handle))
+    assert float(normal["throttle"]) == pytest.approx(0.25)
+    assert float(limited["throttle"]) == pytest.approx(0.20)
+    assert json.loads(normal["extra_json"])["low_control_fps"] is False
+    assert json.loads(limited["extra_json"])["low_control_fps"] is True
+
+
+@pytest.mark.parametrize("dashboard", [
     {"policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(supported=False)},
 ], indirect=True)
 def test_active_limit_mismatch_stops_but_zero_throttle_warmup_is_allowed(dashboard):

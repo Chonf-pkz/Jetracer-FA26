@@ -132,8 +132,18 @@ def _policy_info(settings):
 
 def _model_label(model, settings):
     name = str(model.get('model_id', '?'))
-    mode = _policy_info(settings).get('mode')
-    return '{} [RL {}]'.format(name, mode) if mode in ('shadow', 'active') else name
+    policy = _policy_info(settings)
+    mode = policy.get('mode')
+    if mode not in ('shadow', 'active'):
+        return name
+    digest = policy.get('sha256')
+    suffix = ' ' + digest[:12] if isinstance(digest, str) and digest else ''
+    return '{} [RL {}{}]'.format(name, mode, suffix)
+
+
+def _clean_lap_percentage(row):
+    laps, clean = row.get('lap_count'), row.get('clean_laps')
+    return 100.0 * clean / laps if laps and clean is not None else None
 
 
 def _sample_frames(directory, limit=1500):
@@ -230,6 +240,7 @@ def _comparison_html(rows):
                ('Interventions', lambda row: row.get('interventions')),
                ('Complete laps', lambda row: row.get('lap_count')),
                ('Clean laps', lambda row: row.get('clean_laps')),
+               ('Clean laps (%)', _clean_lap_percentage),
                ('Providers', lambda row: row.get('model', {}).get('providers')),
                ('ONNX SHA256', lambda row: row.get('model', {}).get('onnx_sha256')),
                ('Manifest SHA256', lambda row: row.get('model', {}).get('manifest_sha256')),

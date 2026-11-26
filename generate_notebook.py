@@ -287,6 +287,7 @@ if callable(_model_setup_shutdown):
 
 MODEL_ROOT = PROJECT_ROOT / "models"
 THROTTLE_POLICY_MODE = "off"  # "off", "shadow", "active"; apply by rerunning setup.
+# Để so A/B, lưu policy thử nghiệm tên riêng, ví dụ throttle_policy_contact.json.
 THROTTLE_POLICY_PATH = MODEL_ROOT / "throttle_policy.json"
 throttle_policy = None
 backend = None
@@ -1553,6 +1554,7 @@ def _on_camera_frame(change):
                 "target_throttle": command.target_throttle,
                 "rl_mode": policy_mode, "rl_status": policy_status,
                 "rl_risk_recommendation": policy_recommendation, "rl_risk_applied": policy_risk,
+                "low_control_fps": low_control_fps,
                 "previous_raw_model_steering": previous_raw,
                 "previous_applied_steering": previous_steering,
                 "previous_applied_throttle": previous_throttle, "control_dt": control_dt,
@@ -1769,6 +1771,9 @@ benchmark_panel = widgets.VBox([
         "<h3>Benchmark theo từng lượt chạy</h3>"
         "<p>Nạp model, chọn AUTO, đặt ga rồi bắt đầu tại vạch xuất phát. "
         "Mỗi lượt chỉ dùng một model. Dừng xe khi kết thúc.</p>"
+        "<p>Để thu log cho RL, dùng PilotNet với RL active và bật ô ghi quan sát. "
+        "Bấm Chạm vạch một lần khi bắt đầu chạm, đánh dấu hết mỗi vòng và bấm Kết thúc + STOP để lưu lượt. "
+        "Trainer trên PC dùng log sau lượt để tạo policy thử nghiệm.</p>"
         "<p>Latency là thời gian từ callback camera đến lệnh motor; "
         "không phải sensor-to-actuator. Chạm vạch và thời gian vòng cần người đánh dấu.</p>"
     ),
