@@ -289,6 +289,14 @@ MODEL_ROOT = PROJECT_ROOT / "models"
 THROTTLE_POLICY_MODE = "off"  # "off", "shadow", "active"; apply by rerunning setup.
 # Để so A/B, lưu policy thử nghiệm tên riêng, ví dụ throttle_policy_contact.json.
 THROTTLE_POLICY_PATH = MODEL_ROOT / "throttle_policy.json"
+LOOKAHEAD_MODE = "off"  # "off", "shadow", "active"
+LOOKAHEAD_GEOMETRY_PATH = MODEL_ROOT / "lane_lookahead.json"
+LOOKAHEAD_PROFILE_PATH = MODEL_ROOT / "speed_profile.json"
+# Callable returning (speed_mps, monotonic_timestamp_s) from the vehicle sensor.
+# Keep None to test lane geometry and target speed in shadow without an encoder.
+LOOKAHEAD_SPEED_SOURCE = None
+lookahead_geometry = None
+lookahead_planner = None
 throttle_policy = None
 backend = None
 drive_controller = None
@@ -306,6 +314,19 @@ if not COLLECTION_ONLY:
         from runtime.throttle_policy import ThrottlePolicy
         # Invalid/missing policy raises before AUTO can be enabled.
         throttle_policy = ThrottlePolicy.load(THROTTLE_POLICY_PATH)
+
+    if LOOKAHEAD_MODE not in ("off", "shadow", "active"):
+        raise ValueError("LOOKAHEAD_MODE phải là off, shadow hoặc active")
+    if LOOKAHEAD_MODE == "active" and (
+        THROTTLE_POLICY_MODE != "active" or not callable(LOOKAHEAD_SPEED_SOURCE)
+    ):
+        raise ValueError("Lookahead active cần RL active và nguồn đo vận tốc có timestamp")
+    if LOOKAHEAD_MODE != "off":
+        from runtime.lane_lookahead import LaneLookahead
+        from runtime.speed_planner import SpeedPlanner
+        lookahead_geometry = LaneLookahead.load(LOOKAHEAD_GEOMETRY_PATH)
+        if LOOKAHEAD_MODE == "active" or LOOKAHEAD_PROFILE_PATH.is_file():
+            lookahead_planner = SpeedPlanner.load(LOOKAHEAD_PROFILE_PATH)
 
     registry = ModelRegistry(MODEL_ROOT)
     drive_controller = AdaptiveDriveController(
@@ -360,6 +381,13 @@ if _dashboard_policy_mode not in ("off", "shadow", "active"):
     raise ValueError("THROTTLE_POLICY_MODE phải là off, shadow hoặc active")
 if _dashboard_policy_mode != "off" and _dashboard_throttle_policy is None:
     raise RuntimeError("Chưa nạp throttle policy; chạy lại các cell setup trước dashboard")
+_dashboard_lookahead_mode = "off" if COLLECTION_ONLY else globals().get("LOOKAHEAD_MODE", "off")
+_dashboard_lookahead_geometry = globals().get("lookahead_geometry")
+_dashboard_lookahead_planner = globals().get("lookahead_planner")
+_dashboard_lookahead_speed = globals().get("LOOKAHEAD_SPEED_SOURCE")
+if (_dashboard_lookahead_mode != "off" and _dashboard_lookahead_geometry is None
+        or _dashboard_lookahead_mode == "active" and _dashboard_lookahead_planner is None):
+    raise RuntimeError("Chưa nạp cấu hình lookahead; chạy lại cell MODEL")
 _model_generation = globals().get("_model_generation", 0)
 _benchmark_run = None
 _benchmark_pending = None
@@ -376,6 +404,7 @@ MODEL_INSTABILITY_RESUME = 0.60
 MODEL_INSTABILITY_RESUME_FRAMES = 10
 LOW_CONTROL_FPS = 5.0
 MAX_COMMAND_GAP_SECONDS = 0.5
+LOOKAHEAD_SPEED_SAMPLE_MAX_AGE_S = 0.20
 
 _state_lock = threading.RLock()
 _state = {
@@ -461,6 +490,7 @@ btn_load_model = widgets.Button(
 )
 model_status = widgets.HTML(value="<b>Model:</b> chưa nạp; AUTO đã khóa")
 throttle_policy_status = widgets.HTML()
+lookahead_status = widgets.HTML(value="<b>Lookahead:</b> {}".format(_dashboard_lookahead_mode))
 benchmark_track = widgets.Text(value="speedtrack", description="Track")
 benchmark_observed = widgets.Checkbox(
     value=False, description="Có người ghi đầy đủ vòng/chạm vạch/can thiệp",
@@ -469,6 +499,7 @@ benchmark_observed = widgets.Checkbox(
 btn_benchmark_start = widgets.Button(description="Bắt đầu lượt chạy", button_style="success")
 btn_benchmark_finish = widgets.Button(description="Kết thúc + STOP")
 btn_benchmark_lap = widgets.Button(description="Qua vạch / hết vòng")
+btn_benchmark_sector = widgets.Button(description="Qua mốc đoạn")
 btn_benchmark_contact = widgets.Button(description="Chạm vạch", button_style="warning")
 btn_benchmark_intervention = widgets.Button(description="Can thiệp + STOP", button_style="danger")
 benchmark_status = widgets.HTML(value="<b>Benchmark:</b> chưa có lượt chạy")
@@ -580,6 +611,47 @@ def _throttle_policy_settings(active_backend):
     settings = dict(_dashboard_policy_identity) if mode != "off" else {}
     settings["mode"] = mode
     return settings
+
+
+def _lookahead_settings(active_backend):
+    if (_dashboard_lookahead_mode == "off" or active_backend is None
+            or active_backend.manifest.get("model_id") != "pilotnet"
+            or active_backend.manifest.get("approach") != "steering"):
+        return None
+    return {"mode": _dashboard_lookahead_mode,
+            "geometry_sha256": _dashboard_lookahead_geometry.sha256,
+            "planner_sha256": getattr(_dashboard_lookahead_planner, "sha256", None)}
+
+
+def _lookahead_speed_mps():
+    if _dashboard_lookahead_speed is None:
+        return None
+    try:
+        speed, sampled_at = _dashboard_lookahead_speed()
+        speed = float(speed)
+        age = time.monotonic() - float(sampled_at)
+        if np.isfinite(speed) and speed >= 0.0 and 0.0 <= age <= LOOKAHEAD_SPEED_SAMPLE_MAX_AGE_S:
+            return speed
+    except (ValueError, TypeError, OSError):
+        pass
+    return None
+
+
+def _recommend_lookahead(active_backend, frame):
+    setup = _lookahead_settings(active_backend)
+    if setup is None:
+        return None
+    samples = _dashboard_lookahead_geometry.observe(frame)
+    speed = _lookahead_speed_mps()
+    if _dashboard_lookahead_planner is None:
+        plan = {"status": "geometry_only" if samples else "lane_unavailable",
+                "target_speed_mps": None, "target_throttle": None, "allow_boost": False,
+                "visible_distance_m": samples[-1][0] if samples else None,
+                "clearance_m": min(point[2] for point in samples) if samples else None}
+    else:
+        plan = _dashboard_lookahead_planner.recommend(samples, speed)
+    plan["max_abs_curvature_per_m"] = max((abs(point[1]) for point in samples), default=None)
+    return dict(plan, mode=setup["mode"], measured_speed_mps=speed, applied=False)
 
 
 def _update_throttle_policy_status(active_backend, status="ready", recommendation=None, applied=0.0):
@@ -704,6 +776,9 @@ def _start_benchmark(button=None):
             "build": LIVE_BUILD,
             "throttle_policy": _throttle_policy_settings(selected_backend),
         }
+        lookahead_setup = _lookahead_settings(selected_backend)
+        if lookahead_setup is not None:
+            settings["speed_lookahead"] = lookahead_setup
         observed = bool(benchmark_observed.value)
     try:
         run = BenchmarkRun(
@@ -1430,8 +1505,12 @@ def _on_camera_frame(change):
                 if time.monotonic() - frame_now > MAX_COMMAND_GAP_SECONDS:
                     _set_mode(MODE_STOP, "inference_timeout")
                     return
+            lookahead = _recommend_lookahead(active_backend, raw_frame)
             with _state_lock:
                 if generation != _model_generation or _state["mode"] != MODE_AUTO:
+                    return
+                if lookahead is not None and time.monotonic() - frame_now > MAX_COMMAND_GAP_SECONDS:
+                    _set_mode(MODE_STOP, "lookahead_timeout")
                     return
                 max_throttle = float(auto_max_throttle.value)
                 min_throttle = min(float(auto_min_throttle.value), max_throttle)
@@ -1468,13 +1547,22 @@ def _on_camera_frame(change):
                             if policy_mode == "active":
                                 policy_risk = policy_recommendation
                 controller_options = {"external_risk": policy_risk} if policy_mode == "active" else {}
+                low_control_fps = control_fps > 0.0 and control_fps < LOW_CONTROL_FPS
+                target = None
+                if (lookahead is not None and lookahead["mode"] == "active"
+                        and lookahead["measured_speed_mps"] is not None
+                        and lookahead["target_throttle"] is not None and max_throttle > 0.0):
+                    target = float(lookahead["target_throttle"])
+                    if not np.isfinite(target) or not 0.0 <= target <= 1.0:
+                        raise ValueError("Lookahead trả lệnh ga không hợp lệ")
+                    # Unsupported RL states may still brake, but cannot increase throttle.
+                    stable_tracking = (control_fps >= LOW_CONTROL_FPS and policy_status == "supported"
+                                       and not _state["safety_stop"])
+                    controller_options["speed_plan"] = (target, lookahead["allow_boost"] and stable_tracking)
                 command = drive_controller.update(
                     raw_steering,
                     dt=control_dt,
                     **controller_options
-                )
-                low_control_fps = (
-                    control_fps > 0.0 and control_fps < LOW_CONTROL_FPS
                 )
                 if command.instability >= MODEL_INSTABILITY_STOP:
                     _state["instability_count"] += 1
@@ -1509,6 +1597,10 @@ def _on_camera_frame(change):
                 else:
                     applied_throttle = command.throttle
                     steering_request = command.steering
+                    if target is not None:
+                        lookahead["applied"] = True
+                        if target < min_throttle:
+                            applied_throttle = min(applied_throttle, target)
                     if low_control_fps:
                         applied_throttle = min(applied_throttle, min_throttle)
 
@@ -1559,6 +1651,8 @@ def _on_camera_frame(change):
                 "previous_applied_steering": previous_steering,
                 "previous_applied_throttle": previous_throttle, "control_dt": control_dt,
             }
+            if lookahead is not None:
+                policy_telemetry["speed_lookahead"] = lookahead
             telemetry.update(policy_telemetry)
             telemetry.update({
                 "model_instability": command.instability,
@@ -1627,6 +1721,13 @@ def _on_camera_frame(change):
             if mode == MODE_AUTO:
                 _update_throttle_policy_status(active_backend, policy_status,
                                                policy_recommendation, policy_risk)
+                if lookahead is not None:
+                    lookahead_status.value = "<b>Lookahead:</b> {} / {} — mục tiêu {} m/s; ga {}".format(
+                        lookahead["mode"], lookahead["status"], lookahead.get("target_speed_mps"),
+                        lookahead.get("target_throttle"),
+                    )
+                else:
+                    lookahead_status.value = "<b>Lookahead:</b> off"
             success, jpeg = cv2.imencode(
                 ".jpg", display_frame,
                 [int(cv2.IMWRITE_JPEG_QUALITY), PREVIEW_JPEG_QUALITY],
@@ -1706,7 +1807,7 @@ def shutdown_dashboard(button=None, release_camera=True):
         btn_stop, btn_manual, btn_auto, btn_record_start, btn_record_stop,
         btn_snapshot, btn_gamepad_connect, btn_shutdown,
         btn_load_model, btn_benchmark_start, btn_benchmark_finish,
-        btn_benchmark_lap, btn_benchmark_contact, btn_benchmark_intervention,
+        btn_benchmark_lap, btn_benchmark_sector, btn_benchmark_contact, btn_benchmark_intervention,
     ):
         button_widget.disabled = True
     _update_mode_status("dashboard đã tắt")
@@ -1717,6 +1818,7 @@ btn_load_model.on_click(_load_selected_model)
 btn_benchmark_start.on_click(_start_benchmark)
 btn_benchmark_finish.on_click(lambda button: _set_mode(MODE_STOP, "completed"))
 btn_benchmark_lap.on_click(lambda button: _benchmark_event("lap"))
+btn_benchmark_sector.on_click(lambda button: _benchmark_event("sector"))
 btn_benchmark_contact.on_click(lambda button: _benchmark_event("line_contact"))
 btn_benchmark_intervention.on_click(lambda button: _benchmark_event("intervention"))
 gamepad.observe(_on_gamepad_connection, names="connected")
@@ -1744,7 +1846,7 @@ manual_panel = widgets.VBox([
     manual_max_throttle, manual_steering_scale,
 ])
 auto_panel = widgets.VBox([
-    model_selector, btn_load_model, model_status, throttle_policy_status,
+    model_selector, btn_load_model, model_status, throttle_policy_status, lookahead_status,
     widgets.HTML(
         "<h3>🤖 Tự lái</h3>"
         + (
@@ -1779,7 +1881,7 @@ benchmark_panel = widgets.VBox([
     ),
     benchmark_track, benchmark_observed,
     widgets.HBox([btn_benchmark_start, btn_benchmark_finish]),
-    widgets.HBox([btn_benchmark_lap, btn_benchmark_contact]),
+    widgets.HBox([btn_benchmark_lap, btn_benchmark_sector, btn_benchmark_contact]),
     btn_benchmark_intervention, benchmark_status,
 ])
 record_panel = widgets.VBox([
