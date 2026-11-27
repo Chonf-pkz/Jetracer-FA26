@@ -183,6 +183,7 @@ def dashboard(request):
         "lookahead_geometry": options.get("lookahead_geometry"),
         "lookahead_planner": options.get("lookahead_planner"),
         "LOOKAHEAD_SPEED_SOURCE": options.get("lookahead_speed_source"),
+        "BENCHMARK_LIVE_SUMMARY": options.get("benchmark_live_summary", False),
         "drive_controller": AdaptiveDriveController(
             min_throttle=0.0, max_throttle=0.0, steering_rate_limit=2.4,
         ),
@@ -866,7 +867,7 @@ def test_invalid_policy_recommendation_fails_stopped(dashboard):
     "lookahead_geometry": types.SimpleNamespace(sha256="camera-cal", observe=lambda _: ()),
     "lookahead_planner": types.SimpleNamespace(
         sha256="speed-cal",
-        recommend=lambda samples, speed: {"status": "speed_unavailable", "target_speed_mps": 1.5,
+        recommend=lambda samples, speed, **kwargs: {"status": "speed_unavailable", "target_speed_mps": 1.5,
                                          "target_throttle": None, "allow_boost": False,
                                          "curve_distance_m": 0.6, "clearance_m": 0.1}),
 }], indirect=True)
@@ -891,7 +892,7 @@ def test_lookahead_shadow_logs_without_changing_motor_command(dashboard):
     "lookahead_geometry": types.SimpleNamespace(sha256="camera-cal", observe=lambda _: ((.4, .1, .08),)),
     "lookahead_planner": types.SimpleNamespace(
         sha256="speed-cal",
-        recommend=lambda samples, speed: {"status": "slow_down", "target_speed_mps": .1,
+        recommend=lambda samples, speed, **kwargs: {"status": "slow_down", "target_speed_mps": .1,
                                           "target_throttle": .10, "allow_boost": False,
                                           "curve_distance_m": 0.4, "clearance_m": .08}),
 }], indirect=True)
@@ -912,7 +913,7 @@ def test_lookahead_active_can_reduce_below_normal_floor_and_stop_still_wins(dash
     "lookahead_geometry": types.SimpleNamespace(sha256="camera-cal", observe=lambda _: ((.4, .1, .08),)),
     "lookahead_planner": types.SimpleNamespace(
         sha256="speed-cal",
-        recommend=lambda samples, speed: {"status": "speed_unavailable", "target_speed_mps": .1,
+        recommend=lambda samples, speed, **kwargs: {"status": "speed_unavailable", "target_speed_mps": .1,
                                           "target_throttle": None, "allow_boost": False,
                                           "curve_distance_m": .4, "clearance_m": .08}),
 }], indirect=True)
@@ -939,3 +940,66 @@ def test_lookahead_can_log_geometry_without_vehicle_speed_calibration(dashboard)
     assert proposal["visible_distance_m"] == .6
     assert proposal["clearance_m"] == .06
     assert not proposal["applied"]
+
+@pytest.mark.parametrize("dashboard", [{
+    "policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(risk=.65),
+    "lookahead_mode": "active",
+    "lookahead_speed_source": lambda: (1.0, time.monotonic()),
+    "lookahead_geometry": types.SimpleNamespace(sha256="camera-cal", observe=lambda _: ((.4, .0, .15),)),
+    "lookahead_planner": types.SimpleNamespace(
+        sha256="speed-cal",
+        recommend=lambda samples, speed, extra_delay_s=0.: {
+            "status": "tracking", "target_speed_mps": 1.5, "target_throttle": .30,
+            "allow_boost": True, "effective_response_delay_s": .12 + extra_delay_s}),
+}], indirect=True)
+@pytest.mark.parametrize("delay_from", ["frame_gap", "processing"])
+def test_late_camera_timing_enters_braking_budget_and_blocks_boost(dashboard, monkeypatch, delay_from):
+    enter_auto(dashboard)
+    dashboard["test_backend"].predict = lambda _: {"steering": 0.}
+    drive = dashboard["drive_controller"]
+    for _ in range(10):
+        drive.update(0., dt=1/30, external_risk=.65)
+    dashboard["_state"]["control_fps"] = 30.
+    dashboard["_state"]["last_control_time"] = time.monotonic() - (.09 if delay_from == "frame_gap" else .03)
+    if delay_from == "processing":
+        def slow_geometry(_):
+            time.sleep(.065)
+            return ((.4, .0, .15),)
+        monkeypatch.setattr(dashboard["lookahead_geometry"], "observe", slow_geometry)
+    emit_frame(dashboard)
+    telemetry = dashboard["_state"]["telemetry"]
+    plan = telemetry["speed_lookahead"]
+    assert plan["camera_timing_limited"]
+    assert plan["extra_delay_s"] >= .025
+    assert plan["effective_response_delay_s"] > .12
+    assert plan["allow_boost"] and not plan["boost_allowed_for_control"]
+    assert telemetry["target_throttle"] == pytest.approx(.235)
+    monkeypatch.setattr(dashboard["lookahead_geometry"], "observe", lambda _: ((.4, .0, .15),))
+    dashboard["_state"]["last_control_time"] = time.monotonic() - .02
+    emit_frame(dashboard)
+    plan = dashboard["_state"]["telemetry"]["speed_lookahead"]
+    assert not plan["camera_timing_limited"]
+    assert plan["camera_timing_recovering"] and not plan["boost_allowed_for_control"]
+
+@pytest.mark.parametrize("dashboard", [
+    {"benchmark_live_summary": False},
+    {"benchmark_live_summary": True},
+], indirect=True)
+def test_live_stats_can_be_disabled_without_losing_the_benchmark_log(dashboard, monkeypatch):
+    enter_auto(dashboard)
+    dashboard["_start_benchmark"]()
+    run = dashboard["_benchmark_run"]
+    calls = []
+    original = run.live_summary
+
+    def summary():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(run, "live_summary", summary)
+    emit_frame(dashboard)
+    enabled = dashboard["BENCHMARK_LIVE_SUMMARY"]
+    assert len(calls) == int(enabled)
+    assert run.metadata["settings"]["benchmark_live_summary"] == enabled
+    dashboard["_set_mode"]("STOP", "test")
+    assert dashboard["_benchmark_last_summary"]["frame_count"] == 1

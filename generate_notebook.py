@@ -194,6 +194,7 @@ INITIAL_THROTTLE_GAIN = 1.00
 INITIAL_STEERING_GAIN = -1.00
 CAMERA_WIDTH = 640
 CAMERA_HEIGHT = 360
+CAMERA_CAPTURE_FPS = 30
 
 car_ready = (
     _previous_car is not None
@@ -224,7 +225,7 @@ camera = CSICamera(
     height=CAMERA_HEIGHT,
     capture_width=1280,
     capture_height=720,
-    capture_fps=30,
+    capture_fps=CAMERA_CAPTURE_FPS,
 )
 camera.running = False
 
@@ -292,6 +293,7 @@ THROTTLE_POLICY_PATH = MODEL_ROOT / "throttle_policy.json"
 LOOKAHEAD_MODE = "off"  # "off", "shadow", "active"
 LOOKAHEAD_GEOMETRY_PATH = MODEL_ROOT / "lane_lookahead.json"
 LOOKAHEAD_PROFILE_PATH = MODEL_ROOT / "speed_profile.json"
+BENCHMARK_LIVE_SUMMARY = False  # True để so chi phí cập nhật thống kê khi xe chạy.
 # Callable returning (speed_mps, monotonic_timestamp_s) from the vehicle sensor.
 # Keep None to test lane geometry and target speed in shadow without an encoder.
 LOOKAHEAD_SPEED_SOURCE = None
@@ -385,6 +387,7 @@ _dashboard_lookahead_mode = "off" if COLLECTION_ONLY else globals().get("LOOKAHE
 _dashboard_lookahead_geometry = globals().get("lookahead_geometry")
 _dashboard_lookahead_planner = globals().get("lookahead_planner")
 _dashboard_lookahead_speed = globals().get("LOOKAHEAD_SPEED_SOURCE")
+_dashboard_live_summary = bool(globals().get("BENCHMARK_LIVE_SUMMARY", False))
 if (_dashboard_lookahead_mode != "off" and _dashboard_lookahead_geometry is None
         or _dashboard_lookahead_mode == "active" and _dashboard_lookahead_planner is None):
     raise RuntimeError("Chưa nạp cấu hình lookahead; chạy lại cell MODEL")
@@ -405,6 +408,9 @@ MODEL_INSTABILITY_RESUME_FRAMES = 10
 LOW_CONTROL_FPS = 5.0
 MAX_COMMAND_GAP_SECONDS = 0.5
 LOOKAHEAD_SPEED_SAMPLE_MAX_AGE_S = 0.20
+LOOKAHEAD_CAMERA_PERIOD_S = 1.0 / globals().get("CAMERA_CAPTURE_FPS", 30)
+LOOKAHEAD_LATE_FRAME_S = 1.5 * LOOKAHEAD_CAMERA_PERIOD_S
+LOOKAHEAD_TIMING_RECOVERY_S = 3.0 * LOOKAHEAD_CAMERA_PERIOD_S
 
 _state_lock = threading.RLock()
 _state = {
@@ -423,6 +429,7 @@ _state = {
     "shutdown": False,
     "last_command_time": time.monotonic(),
     "last_benchmark_preview": 0.0,
+    "lookahead_timing_hold_until": 0.0,
     "policy_previous_raw": None,
     "policy_applied_steering": 0.0,
     "policy_applied_throttle": 0.0,
@@ -620,7 +627,9 @@ def _lookahead_settings(active_backend):
         return None
     return {"mode": _dashboard_lookahead_mode,
             "geometry_sha256": _dashboard_lookahead_geometry.sha256,
-            "planner_sha256": getattr(_dashboard_lookahead_planner, "sha256", None)}
+            "planner_sha256": getattr(_dashboard_lookahead_planner, "sha256", None),
+            "late_frame_threshold_ms": 1000.0 * LOOKAHEAD_LATE_FRAME_S,
+            "timing_recovery_ms": 1000.0 * LOOKAHEAD_TIMING_RECOVERY_S}
 
 
 def _lookahead_speed_mps():
@@ -637,21 +646,29 @@ def _lookahead_speed_mps():
     return None
 
 
-def _recommend_lookahead(active_backend, frame):
+def _recommend_lookahead(active_backend, frame, frame_now, control_dt):
     setup = _lookahead_settings(active_backend)
     if setup is None:
         return None
     samples = _dashboard_lookahead_geometry.observe(frame)
     speed = _lookahead_speed_mps()
+    processing = max(0.0, time.monotonic() - frame_now)
+    # Extra reaction margin measured in software. A callback timestamp does
+    # not tell us when the image was exposed or how long it was queued.
+    extra_delay = max(0.0, control_dt - LOOKAHEAD_CAMERA_PERIOD_S)
+    extra_delay += max(0.0, processing - LOOKAHEAD_CAMERA_PERIOD_S)
     if _dashboard_lookahead_planner is None:
         plan = {"status": "geometry_only" if samples else "lane_unavailable",
                 "target_speed_mps": None, "target_throttle": None, "allow_boost": False,
                 "visible_distance_m": samples[-1][0] if samples else None,
                 "clearance_m": min(point[2] for point in samples) if samples else None}
     else:
-        plan = _dashboard_lookahead_planner.recommend(samples, speed)
+        plan = _dashboard_lookahead_planner.recommend(samples, speed, extra_delay_s=extra_delay)
     plan["max_abs_curvature_per_m"] = max((abs(point[1]) for point in samples), default=None)
-    return dict(plan, mode=setup["mode"], measured_speed_mps=speed, applied=False)
+    return dict(plan, mode=setup["mode"], measured_speed_mps=speed, applied=False,
+                frame_gap_ms=1000.0 * control_dt, processing_before_plan_ms=1000.0 * processing,
+                extra_delay_s=extra_delay, camera_timing_limited=max(control_dt, processing) > LOOKAHEAD_LATE_FRAME_S,
+                boost_allowed_for_control=False)
 
 
 def _update_throttle_policy_status(active_backend, status="ready", recommendation=None, applied=0.0):
@@ -774,6 +791,7 @@ def _start_benchmark(button=None):
                 if not key.startswith("_") and isinstance(value, (str, int, float, bool))
             },
             "build": LIVE_BUILD,
+            "benchmark_live_summary": _dashboard_live_summary,
             "throttle_policy": _throttle_policy_settings(selected_backend),
         }
         lookahead_setup = _lookahead_settings(selected_backend)
@@ -798,7 +816,9 @@ def _start_benchmark(button=None):
         if not valid:
             run.finish(reason="start_cancelled_by_mode_change")
             return
-        benchmark_status.value = "<b>Đang đo:</b> {}".format(run.run_id)
+        benchmark_status.value = "<b>Đang đo:</b> {}{}".format(
+            run.run_id, "" if _dashboard_live_summary else " — xem thống kê khi kết thúc lượt",
+        )
         _log("Bắt đầu benchmark tại vạch xuất phát: {}".format(run.run_id))
     except Exception as error:
         _set_mode(MODE_STOP, "benchmark_start_error", expected_generation=generation)
@@ -1359,6 +1379,7 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
         _state["safety_stop"] = False
         _state["last_control_time"] = None
         _state["control_fps"] = 0.0
+        _state["lookahead_timing_hold_until"] = 0.0
         _state["policy_previous_raw"] = None
         _state["policy_applied_steering"] = 0.0
         _state["policy_applied_throttle"] = 0.0
@@ -1459,13 +1480,13 @@ def _on_camera_frame(change):
     raw_frame = change.get("new")
     if raw_frame is None:
         return
+    frame_now = time.monotonic()
     raw_frame = raw_frame.copy()
     _state["last_raw_frame"] = raw_frame
     with _state_lock:
         mode = _state["mode"]
         active_backend = backend
         generation = _model_generation
-    frame_now = time.monotonic()
     frame_timestamp = datetime.now().isoformat(timespec="milliseconds")
     _state["frame_sequence"] += 1
     frame_id = int(_state["frame_sequence"])
@@ -1505,13 +1526,15 @@ def _on_camera_frame(change):
                 if time.monotonic() - frame_now > MAX_COMMAND_GAP_SECONDS:
                     _set_mode(MODE_STOP, "inference_timeout")
                     return
-            lookahead = _recommend_lookahead(active_backend, raw_frame)
+            lookahead = _recommend_lookahead(active_backend, raw_frame, frame_now, control_dt)
             with _state_lock:
                 if generation != _model_generation or _state["mode"] != MODE_AUTO:
                     return
-                if lookahead is not None and time.monotonic() - frame_now > MAX_COMMAND_GAP_SECONDS:
-                    _set_mode(MODE_STOP, "lookahead_timeout")
-                    return
+                if lookahead is not None:
+                    processing = time.monotonic() - frame_now
+                    if processing > MAX_COMMAND_GAP_SECONDS:
+                        _set_mode(MODE_STOP, "lookahead_timeout")
+                        return
                 max_throttle = float(auto_max_throttle.value)
                 min_throttle = min(float(auto_min_throttle.value), max_throttle)
                 drive_controller.set_throttle_limits(min_throttle, max_throttle)
@@ -1548,6 +1571,16 @@ def _on_camera_frame(change):
                                 policy_risk = policy_recommendation
                 controller_options = {"external_risk": policy_risk} if policy_mode == "active" else {}
                 low_control_fps = control_fps > 0.0 and control_fps < LOW_CONTROL_FPS
+                if lookahead is not None:
+                    checked_at = time.monotonic()
+                    late = lookahead["camera_timing_limited"] or checked_at - frame_now > LOOKAHEAD_LATE_FRAME_S
+                    lookahead["camera_timing_limited"] = late
+                    if late:
+                        _state["lookahead_timing_hold_until"] = checked_at + LOOKAHEAD_TIMING_RECOVERY_S
+                    # Fast callbacks after a gap can be a burst of queued images.
+                    lookahead["camera_timing_recovering"] = (
+                        not late and checked_at < _state["lookahead_timing_hold_until"]
+                    )
                 target = None
                 if (lookahead is not None and lookahead["mode"] == "active"
                         and lookahead["measured_speed_mps"] is not None
@@ -1558,7 +1591,11 @@ def _on_camera_frame(change):
                     # Unsupported RL states may still brake, but cannot increase throttle.
                     stable_tracking = (control_fps >= LOW_CONTROL_FPS and policy_status == "supported"
                                        and not _state["safety_stop"])
-                    controller_options["speed_plan"] = (target, lookahead["allow_boost"] and stable_tracking)
+                    boost = (lookahead["allow_boost"] and stable_tracking
+                             and not lookahead["camera_timing_limited"]
+                             and not lookahead["camera_timing_recovering"])
+                    lookahead["boost_allowed_for_control"] = boost
+                    controller_options["speed_plan"] = (target, boost)
                 command = drive_controller.update(
                     raw_steering,
                     dt=control_dt,
@@ -1722,9 +1759,10 @@ def _on_camera_frame(change):
                 _update_throttle_policy_status(active_backend, policy_status,
                                                policy_recommendation, policy_risk)
                 if lookahead is not None:
-                    lookahead_status.value = "<b>Lookahead:</b> {} / {} — mục tiêu {} m/s; ga {}".format(
+                    lookahead_status.value = "<b>Lookahead:</b> {} / {} — mục tiêu {} m/s; ga {}; Δ frame {:.0f} ms{}".format(
                         lookahead["mode"], lookahead["status"], lookahead.get("target_speed_mps"),
-                        lookahead.get("target_throttle"),
+                        lookahead.get("target_throttle"), lookahead["frame_gap_ms"],
+                        " — timing trễ" if lookahead["camera_timing_limited"] else "",
                     )
                 else:
                     lookahead_status.value = "<b>Lookahead:</b> off"
@@ -1750,7 +1788,7 @@ def _on_camera_frame(change):
                 )
             )
             active_run = _benchmark_run
-            if active_run is not None and now - _state["last_benchmark_preview"] >= 1.0:
+            if _dashboard_live_summary and active_run is not None and now - _state["last_benchmark_preview"] >= 1.0:
                 live = active_run.live_summary()
                 inference_p95 = live["timings_ms"]["inference_ms"]["p95"]
                 callback_p95 = live["timings_ms"]["callback_to_command_ms"]["p95"]

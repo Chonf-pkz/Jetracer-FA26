@@ -62,7 +62,6 @@ class SpeedPlanner(object):
         self._throttle = throttle
         self._speeds = speeds
         self._braking_distance_factor = math.sqrt(2.) * math.sqrt(self.braking_mps2)
-        self._braking_delay_factor = self.braking_mps2 * self.response_delay_s
         self.max_throttle = throttle[-1]
         self.sha256 = sha256
 
@@ -80,22 +79,28 @@ class SpeedPlanner(object):
         low_throttle, high_throttle = self._throttle[index - 1:index + 1]
         return low_throttle + fraction * (high_throttle - low_throttle)
 
-    def _speed_before(self, distance, limit, approach_speed):
-        available = max(0., distance - approach_speed * self.response_delay_s)
+    def _speed_before(self, distance, limit, approach_speed, delay_s):
+        available = max(0., distance - approach_speed * delay_s)
         from_approach = math.hypot(limit, self._braking_distance_factor * math.sqrt(available))
         # Solve v * delay + (v² - limit²) / (2 * deceleration) <= distance.
         # This also budgets delay after accelerating to the proposed speed.
         no_delay = math.hypot(limit, self._braking_distance_factor * math.sqrt(distance))
-        denominator = math.hypot(no_delay, self._braking_delay_factor) + self._braking_delay_factor
+        braking_delay = self.braking_mps2 * delay_s
+        denominator = math.hypot(no_delay, braking_delay) + braking_delay
         from_target = no_delay * (no_delay / denominator) if denominator > 0 else 0.
         return min(from_approach, max(limit, from_target))
 
-    def recommend(self, samples, speed_mps=None):
-        """Plan this frame, leaving throttle control with the caller if unavailable."""
+    def recommend(self, samples, speed_mps=None, extra_delay_s=0.):
+        """Add measured software delay to the calibrated actuation delay for this frame."""
+        if not _finite(extra_delay_s) or extra_delay_s < 0:
+            raise ValueError('extra_delay_s must be finite and nonnegative')
+        delay_s = self.response_delay_s + float(extra_delay_s)
+        if not math.isfinite(delay_s):
+            raise ValueError('Effective response delay must be finite')
         speed = float(speed_mps) if _finite(speed_mps) and speed_mps >= 0 else None
         result = dict(status='lane_unavailable', speed_mps=speed, target_speed_mps=None,
                       target_throttle=None, allow_boost=False, curve_distance_m=None,
-                      clearance_m=None, visible_distance_m=None)
+                      clearance_m=None, visible_distance_m=None, effective_response_delay_s=delay_s)
         if not isinstance(samples, (tuple, list)) or len(samples) < 3:
             return result
 
@@ -121,11 +126,11 @@ class SpeedPlanner(object):
             limit = min(self.max_speed_mps, math.sqrt(self.lateral_accel_mps2 / magnitude)) if magnitude else self.max_speed_mps
             if margin < self.min_clearance_m:
                 limit = 0.
-            target = min(target, self._speed_before(distance, limit, approach_speed))
+            target = min(target, self._speed_before(distance, limit, approach_speed, delay_s))
 
         # The last usable marking is the end of verified stopping distance.
-        target = min(target, self._speed_before(last_distance, 0., approach_speed))
-        horizon = max(0., last_distance - max(approach_speed, target) * self.response_delay_s)
+        target = min(target, self._speed_before(last_distance, 0., approach_speed, delay_s))
+        horizon = max(0., last_distance - max(approach_speed, target) * delay_s)
         result.update(status='speed_unavailable', target_speed_mps=target, curve_distance_m=curve_distance,
                       clearance_m=clearance, visible_distance_m=last_distance)
         if speed is None:

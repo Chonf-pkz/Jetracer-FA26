@@ -59,6 +59,63 @@ def test_curve_limits_speed_before_entry_even_when_near_lane_is_straight():
     assert not result['allow_boost']
 
 
+def test_additional_software_delay_shrinks_straight_speed_and_boost_horizon():
+    from runtime.speed_planner import SpeedPlanner
+
+    planner = SpeedPlanner(CALIBRATION)
+    baseline = planner.recommend(samples(), speed_mps=1.)
+    assert planner.recommend(samples(), speed_mps=1., extra_delay_s=0.) == baseline
+    assert baseline['allow_boost']
+    assert baseline['effective_response_delay_s'] == .2
+
+    delayed = planner.recommend(samples(), speed_mps=1., extra_delay_s=.8)
+    target = delayed['target_speed_mps']
+    assert delayed['effective_response_delay_s'] == 1.
+    assert target + target ** 2 / 4 == pytest.approx(2.)
+    assert target < baseline['target_speed_mps']
+    assert delayed['target_throttle'] < baseline['target_throttle']
+    assert not delayed['allow_boost']
+
+
+def test_additional_software_delay_reduces_speed_before_a_visible_curve():
+    from runtime.speed_planner import SpeedPlanner
+
+    planner = SpeedPlanner(CALIBRATION)
+    track = samples()
+    track[2] = (.75, -2., .25)
+    delayed = planner.recommend(track, speed_mps=2., extra_delay_s=.10)
+
+    assert delayed['effective_response_delay_s'] == pytest.approx(.3)
+    assert delayed['target_speed_mps'] == pytest.approx(1.)
+    assert delayed['status'] == 'slow_down'
+    assert not delayed['allow_boost']
+
+
+def test_additional_software_delay_is_logged_without_lane_data():
+    from runtime.speed_planner import SpeedPlanner
+
+    result = SpeedPlanner(CALIBRATION).recommend((), extra_delay_s=.07)
+    assert result['status'] == 'lane_unavailable'
+    assert result['effective_response_delay_s'] == pytest.approx(.27)
+    assert result['target_throttle'] is None
+
+
+@pytest.mark.parametrize('delay', (-.01, float('nan'), float('inf'), True, '0.02', None))
+def test_rejects_invalid_software_delay_even_without_lane_data(delay):
+    from runtime.speed_planner import SpeedPlanner
+
+    with pytest.raises(ValueError, match='extra_delay_s'):
+        SpeedPlanner(CALIBRATION).recommend((), extra_delay_s=delay)
+
+
+def test_rejects_overflowing_effective_delay():
+    from runtime.speed_planner import SpeedPlanner
+
+    planner = SpeedPlanner(dict(CALIBRATION, response_delay_s=1e308))
+    with pytest.raises(ValueError, match='response delay'):
+        planner.recommend((), extra_delay_s=1e308)
+
+
 def test_short_visible_path_denies_boost_and_close_edge_requests_stop():
     from runtime.speed_planner import SpeedPlanner
 
