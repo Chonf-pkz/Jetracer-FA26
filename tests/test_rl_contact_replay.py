@@ -106,6 +106,16 @@ def test_invalid_active_action_is_not_treated_as_a_clean_frame(tmp_path):
         read(path)
 
 
+def test_active_speed_lookahead_is_not_credited_to_the_rl_throttle_action(tmp_path):
+    path = make_run(tmp_path, [frame(.55)], [(0., 'lap'), (1., 'lap')])
+    meta_path = path / 'run.json'
+    metadata = json.loads(meta_path.read_text())
+    metadata['settings']['speed_lookahead'] = {'mode': 'active'}
+    meta_path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match='lookahead'):
+        read(path)
+
+
 def test_reviewed_contact_times_override_the_common_button_delay(tmp_path):
     path = make_run(tmp_path, [frame(.6), frame(1.1, risk=.35), frame(2.2)],
                     [(0., 'lap'), (1., 'lap'), (1.4, 'line_contact'), (2., 'lap'), (3., 'lap')])

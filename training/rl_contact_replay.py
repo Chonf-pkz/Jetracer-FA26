@@ -48,6 +48,8 @@ def _run_context(metadata, reference):
     if model.get('model_id') != 'pilotnet':
         raise ValueError('Benchmark requires the PilotNet steering model')
     settings = _object(metadata.get('settings'), 'settings')
+    if 'speed_lookahead' in settings and _object(settings['speed_lookahead'], 'speed_lookahead').get('mode') == 'active':
+        raise ValueError('Active speed lookahead can override RL actions; use off or shadow runs for contact replay')
     policy = _object(settings.get('throttle_policy'), 'throttle_policy')
     if (policy.get('mode') != 'active' or policy.get('kind') != reference.identity['kind']
             or policy.get('model_id') != 'pilotnet'):

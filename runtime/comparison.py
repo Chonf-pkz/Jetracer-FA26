@@ -51,6 +51,11 @@ def _flatten(value, prefix):
     return result
 
 
+def _lookahead_info(settings):
+    value = settings.get('speed_lookahead')
+    return value if isinstance(value, dict) else {}
+
+
 def compare_runs(paths):
     """Return 1--3 finished runs in selection order, with comparability warnings.
 
@@ -60,7 +65,7 @@ def compare_runs(paths):
     paths = list(paths)
     if not 1 <= len(paths) <= 3:
         raise ValueError('Select 1 to 3 finished runs')
-    rows, configurations, identities = [], [], {}
+    rows, configurations, identities, lookahead_calibrations = [], [], {}, []
     for path in paths:
         directory = Path(path)
         if directory.is_file():
@@ -75,9 +80,12 @@ def compare_runs(paths):
         row['comparison_warnings'] = []
         settings = source['metadata'].get('settings', {})
         if isinstance(settings, dict):
-            # The policy is the treatment in an RL A/B comparison. The other
-            # settings still need to match, including the actual throttle limits.
-            settings = {key: value for key, value in settings.items() if key != 'throttle_policy'}
+            # Modes are treatments. Compare calibration hashes among the runs that use them.
+            lookahead = _lookahead_info(settings)
+            if lookahead.get('mode') in ('shadow', 'active'):
+                lookahead_calibrations.append(lookahead)
+            settings = {key: value for key, value in settings.items()
+                        if key not in ('throttle_policy', 'speed_lookahead')}
         configuration = _flatten(settings, 'settings')
         configuration.update(_flatten(source['metadata'].get('model', {}).get('providers'), 'model.providers'))
         configuration.update(_flatten(source['metadata'].get('event_observation'), 'event_observation'))
@@ -98,6 +106,10 @@ def compare_runs(paths):
     keys = set(key for config in configurations for key in config)
     mismatches = sorted(key for key in keys if len(set(config.get(key, '<missing>')
                                                       for config in configurations)) > 1)
+    for key in ('geometry_sha256', 'planner_sha256'):
+        if any(calibration.get(key) != lookahead_calibrations[0].get(key)
+               for calibration in lookahead_calibrations[1:]):
+            mismatches.append('settings.speed_lookahead.' + key)
     # Input dimensions and contracts normally differ between model families.
     # Compare their identities only when the same model_id appears repeatedly.
     identity_mismatches = set()
@@ -134,16 +146,26 @@ def _model_label(model, settings):
     name = str(model.get('model_id', '?'))
     policy = _policy_info(settings)
     mode = policy.get('mode')
-    if mode not in ('shadow', 'active'):
-        return name
-    digest = policy.get('sha256')
-    suffix = ' ' + digest[:12] if isinstance(digest, str) and digest else ''
-    return '{} [RL {}{}]'.format(name, mode, suffix)
+    if mode in ('shadow', 'active'):
+        digest = policy.get('sha256')
+        suffix = ' ' + digest[:12] if isinstance(digest, str) and digest else ''
+        name += ' [RL {}{}]'.format(mode, suffix)
+    lookahead = _lookahead_info(settings).get('mode')
+    if lookahead in ('shadow', 'active'):
+        name += ' [Lookahead {}]'.format(lookahead)
+    return name
 
 
 def _clean_lap_percentage(row):
     laps, clean = row.get('lap_count'), row.get('clean_laps')
     return 100.0 * clean / laps if laps and clean is not None else None
+
+
+def _fastest_clean_lap(row):
+    times = row.get('clean_lap_times_s')
+    if times is None and row.get('lap_count') and row['lap_count'] == row.get('clean_laps'):
+        times = row.get('lap_times_s')
+    return min(times) if times else None
 
 
 def _sample_frames(directory, limit=1500):
@@ -241,12 +263,25 @@ def _comparison_html(rows):
                ('Complete laps', lambda row: row.get('lap_count')),
                ('Clean laps', lambda row: row.get('clean_laps')),
                ('Clean laps (%)', _clean_lap_percentage),
+               ('Fastest clean lap (s)', _fastest_clean_lap),
                ('Providers', lambda row: row.get('model', {}).get('providers')),
                ('ONNX SHA256', lambda row: row.get('model', {}).get('onnx_sha256')),
                ('Manifest SHA256', lambda row: row.get('model', {}).get('manifest_sha256')),
                ('Preprocessing', lambda row: row.get('metadata', {}).get('manifest', {}).get('preprocessing')),
                ('Steering calibration', lambda row: row.get('metadata', {}).get('manifest', {}).get('steering')),
                ('Segmentation geometry', lambda row: row.get('metadata', {}).get('manifest', {}).get('segmentation'))]
+    if any('sector_timing_status' in row for row in rows):
+        metrics.extend([
+            ('Sector timing status', lambda row: row.get('sector_timing_status')),
+            ('Sector splits by completed lap (s)', lambda row: row.get('lap_sector_times_s')),
+            ('Sector markers outside completed laps', lambda row: row.get('unfinished_sector_markers')),
+        ])
+    if any(_lookahead_info(row.get('settings', {})).get('mode') in ('shadow', 'active') for row in rows):
+        metrics.extend([
+            ('Speed lookahead mode', lambda row: _lookahead_info(row.get('settings', {})).get('mode', 'off')),
+            ('Lookahead geometry SHA256', lambda row: _lookahead_info(row.get('settings', {})).get('geometry_sha256')),
+            ('Speed planner SHA256', lambda row: _lookahead_info(row.get('settings', {})).get('planner_sha256')),
+        ])
     body = '<table><tr><th>Metric</th>' + ''.join('<th>' + html.escape(row['run_id']) + '</th>' for row in rows) + '</tr>'
     for name, getter in metrics:
         body += '<tr><th>' + name + '</th>' + ''.join('<td>' + html.escape(_value(getter(row))) + '</td>' for row in rows) + '</tr>'

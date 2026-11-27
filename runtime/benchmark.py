@@ -56,6 +56,22 @@ def _truth(value):
     return value is True or str(value).lower() in ('1', 'true', 'yes')
 
 
+def _sector_summary(observed, splits, malformed, unfinished):
+    counts = {len(lap) for lap in splits if lap is not None}
+    if not observed:
+        status = 'observation_disabled'
+    elif malformed or len(counts) > 1:
+        status = 'inconsistent_markers'
+    elif not counts or counts == {1}:
+        status = 'no_complete_sector_laps'
+    elif None in splits:
+        status = 'partial'
+    else:
+        status = 'available'
+    return {'lap_sector_times_s': splits if status in ('available', 'partial') else None,
+            'sector_timing_status': status, 'unfinished_sector_markers': unfinished}
+
+
 class _Stats(object):
     """Exact moments and bounded reservoir quantiles for arbitrarily long runs."""
     def __init__(self, limit=8192):
@@ -268,8 +284,10 @@ class BenchmarkRun(object):
                 for key in TIMING_FIELDS:
                     timings[key].add(row.get(key))
         observed = self.metadata['event_observation']
-        contacts, interventions, clean_laps = 0, 0, 0
-        lap_times, last_lap, dirty = [], None, False
+        contacts, interventions = 0, 0
+        lap_times, clean_lap_times, last_lap, dirty = [], [], None, False
+        sector_seen, sector_malformed, interrupted = False, False, False
+        sector_marks, lap_splits, unused_sector_marks = [], [], 0
         with (self.run_dir / 'events.csv').open('r', newline='', encoding='utf-8') as handle:
             for row in csv.DictReader(handle):
                 kind, timestamp = row.get('kind'), _numeric(row.get('time_s'))
@@ -279,14 +297,33 @@ class BenchmarkRun(object):
                 elif kind == 'intervention':
                     interventions += 1
                     dirty = True
+                    interrupted = True
+                elif kind == 'sector':
+                    sector_seen = True
+                    if last_lap is None:
+                        unused_sector_marks += 1
+                    else:
+                        sector_marks.append(timestamp)
                 elif kind == 'lap' and timestamp is not None:
                     if last_lap is not None and timestamp > last_lap:
                         lap_times.append(timestamp - last_lap)
-                        clean_laps += int(not dirty)
-                    last_lap, dirty = timestamp, False
+                        if not dirty:
+                            clean_lap_times.append(lap_times[-1])
+                        points = [last_lap] + sector_marks + [timestamp]
+                        valid = all(a is not None and b is not None and a < b
+                                    for a, b in zip(points, points[1:]))
+                        if interrupted or not valid:
+                            sector_malformed |= not valid and not interrupted
+                            lap_splits.append(None)
+                        else:
+                            lap_splits.append([b - a for a, b in zip(points, points[1:])])
+                    else:
+                        unused_sector_marks += len(sector_marks)
+                    last_lap, dirty, interrupted = timestamp, False, False
+                    sector_marks = []
         span = (last_frame_time - first_time) if count > 1 else None
         interval_summary = intervals.summary()
-        return {'schema_version': 1, 'run_id': self.run_id, 'state': 'finished',
+        summary = {'schema_version': 1, 'run_id': self.run_id, 'state': 'finished',
                 'finish_reason': reason, 'duration_s': elapsed,
                 'frame_count': count, 'invalid_frame_rows': bad_rows,
                 'frame_span_s': span,
@@ -299,7 +336,8 @@ class BenchmarkRun(object):
                 'safety_stop_proportion': stops / float(count) if count else None,
                 'lap_count': len(lap_times) if observed else None,
                 'lap_times_s': lap_times if observed else None,
-                'clean_laps': clean_laps if observed else None,
+                'clean_laps': len(clean_lap_times) if observed else None,
+                'clean_lap_times_s': clean_lap_times if observed else None,
                 'line_contacts': contacts if observed else None,
                 'interventions': interventions if observed else None,
                 'event_observation': observed,
@@ -309,3 +347,7 @@ class BenchmarkRun(object):
                 'measurement_scope': self.metadata['measurement_scope'],
                 'model': copy.deepcopy(self.metadata['model']),
                 'settings': copy.deepcopy(self.metadata['settings'])}
+        if sector_seen:
+            summary.update(_sector_summary(observed, lap_splits, sector_malformed,
+                                           unused_sector_marks + len(sector_marks)))
+        return summary
