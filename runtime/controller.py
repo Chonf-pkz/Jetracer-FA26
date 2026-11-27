@@ -190,7 +190,6 @@ class AdaptiveDriveController:
         dt=None,
         confidence=None,
         external_risk=0.0,
-        speed_plan=None,
     ):
         """Produce the next steering/throttle command.
 
@@ -202,9 +201,6 @@ class AdaptiveDriveController:
                 steering-only model has no confidence output, so this may be
                 left as ``None``; temporal instability remains active.
             external_risk: Optional geometric curve/edge risk in ``[0, 1]``.
-            speed_plan: Optional ``(target_throttle, allow_straight_boost)``.
-                A boost can release the RL risk floor only when steering has
-                been small and stable, and remains bounded by the Auto limit.
         """
         now = time.monotonic()
         if dt is None:
@@ -284,17 +280,10 @@ class AdaptiveDriveController:
             + self.instability_weight * instability
             + self.confidence_weight * confidence_risk
         )
-        base_risk = _clip(risk, 0.0, 1.0)
-        risk = max(base_risk, _clip(external_risk, 0.0, 1.0))
+        risk = max(risk, _clip(external_risk, 0.0, 1.0))
+        risk = _clip(risk, 0.0, 1.0)
         throttle_range = self.max_throttle - self.min_throttle
         target_throttle = self.max_throttle - throttle_range * risk
-        if speed_plan is not None:
-            planned_throttle, allow_straight_boost = speed_plan
-            straight_limit = self.curve_full_scale * 0.20
-            if (allow_straight_boost and base_risk <= 0.15 and len(self._history) >= 3
-                    and max(abs(value) for value in self._history) <= straight_limit):
-                target_throttle = self.max_throttle - throttle_range * base_risk
-            target_throttle = min(target_throttle, _clip(planned_throttle, self.min_throttle, self.max_throttle))
 
         throttle_rate = (
             self.deceleration_rate
