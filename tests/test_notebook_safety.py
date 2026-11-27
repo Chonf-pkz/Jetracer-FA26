@@ -135,6 +135,20 @@ class FakeThrottlePolicy:
         return self.risk
 
 
+class FakeOnCarLearner:
+    def __init__(self):
+        self.chosen = []
+        self.records = []
+
+    def choose(self, context):
+        self.chosen.append(context)
+        return "straight_plus"
+
+    def record(self, context, profile, run_id, summary):
+        self.records.append((context, profile, run_id, summary))
+        return True
+
+
 def dashboard_source():
     tree = ast.parse((ROOT / "generate_notebook.py").read_text(encoding="utf-8"))
     for statement in tree.body:
@@ -180,6 +194,8 @@ def dashboard(request):
         "THROTTLE_POLICY_MODE": options.get("policy_mode", "off"),
         "throttle_policy": options.get("policy"),
         "BENCHMARK_LIVE_SUMMARY": options.get("benchmark_live_summary", False),
+        "on_car_learner": options.get("learner"),
+        "adjust_on_car_risk": lambda profile, risk, trace, floor, cap: .10,
         "drive_controller": AdaptiveDriveController(
             min_throttle=0.0, max_throttle=0.0, steering_rate_limit=2.4,
         ),
@@ -880,3 +896,50 @@ def test_live_stats_can_be_disabled_without_losing_the_benchmark_log(dashboard, 
     assert run.metadata["settings"]["benchmark_live_summary"] == enabled
     dashboard["_set_mode"]("STOP", "test")
     assert dashboard["_benchmark_last_summary"]["frame_count"] == 1
+
+@pytest.mark.parametrize("dashboard", [{
+    "policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(risk=.65),
+    "learner": FakeOnCarLearner(),
+}], indirect=True)
+def test_on_car_trial_is_armed_while_stopped_and_contact_saves_after_stop(dashboard):
+    learner = dashboard["on_car_learner"]
+    dashboard["auto_min_throttle"].value = .20
+    dashboard["auto_max_throttle"].value = .30
+    dashboard["benchmark_observed"].value = True
+    dashboard["_prepare_on_car_trial"]()
+    assert len(learner.chosen) == 1
+    enter_auto(dashboard)
+    dashboard["test_backend"].predict = lambda _: {"steering": 0.}
+    emit_frame(dashboard)
+    assert dashboard["_state"]["telemetry"]["rl_risk_applied"] == .65
+    dashboard["_start_benchmark"]()
+    run = dashboard["_benchmark_run"]
+    assert run.metadata["settings"]["on_car_learning"]["profile"] == "straight_plus"
+    dashboard["_state"]["control_fps"] = 30.
+    emit_frame(dashboard)
+    assert dashboard["_state"]["telemetry"]["rl_risk_applied"] == .10
+    assert learner.records == []
+    dashboard["_benchmark_event"]("line_contact")
+    assert dashboard["_state"]["mode"] == "STOP"
+    assert dashboard["car"].throttle == 0.
+    assert len(learner.records) == 1 and learner.records[0][3]["line_contacts"] == 1
+
+
+@pytest.mark.parametrize("dashboard", [{
+    "policy_mode": "active", "model_id": "pilotnet", "policy": FakeThrottlePolicy(risk=.65),
+    "learner": FakeOnCarLearner(),
+}], indirect=True)
+def test_on_car_trial_refuses_moving_arm_and_invalidates_changed_limits(dashboard):
+    learner = dashboard["on_car_learner"]
+    dashboard["auto_min_throttle"].value = .20
+    dashboard["auto_max_throttle"].value = .35
+    dashboard["benchmark_observed"].value = True
+    dashboard["_prepare_on_car_trial"]()
+    enter_auto(dashboard)
+    dashboard["_prepare_on_car_trial"]()
+    assert len(learner.chosen) == 1
+    dashboard["_start_benchmark"]()
+    run = dashboard["_benchmark_run"]
+    assert "on_car_learning" not in run.metadata["settings"]
+    dashboard["_set_mode"]("STOP", "completed")
+    assert learner.records == []

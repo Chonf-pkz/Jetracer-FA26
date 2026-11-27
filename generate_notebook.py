@@ -290,7 +290,10 @@ THROTTLE_POLICY_MODE = "off"  # "off", "shadow", "active"; apply by rerunning se
 # Để so A/B, lưu policy thử nghiệm tên riêng, ví dụ throttle_policy_contact.json.
 THROTTLE_POLICY_PATH = MODEL_ROOT / "throttle_policy.json"
 BENCHMARK_LIVE_SUMMARY = False  # Opt in only to compare the live statistics overhead.
+ON_CAR_LEARNING = False  # Enable selecting one throttle trial while stopped.
 throttle_policy = None
+on_car_learner = None
+adjust_on_car_risk = None
 backend = None
 drive_controller = None
 registry = None
@@ -326,6 +329,10 @@ BENCHMARK_ROOT = RECORDS_ROOT / "benchmarks"
 DATASET_ROOT.mkdir(parents=True, exist_ok=True)
 RECORDS_ROOT.mkdir(parents=True, exist_ok=True)
 SNAPSHOTS_ROOT.mkdir(parents=True, exist_ok=True)
+if ON_CAR_LEARNING and not COLLECTION_ONLY:
+    from runtime.on_car_learning import OnCarLearner
+    from runtime.on_car_throttle import adjust_trial_risk as adjust_on_car_risk
+    on_car_learner = OnCarLearner(RECORDS_ROOT / "on_car_learning.json")
 
 if COLLECTION_ONLY:
     print("✅ Sẵn sàng thu dataset bằng tay cầm; AUTO đã khóa, không nạp model")
@@ -358,6 +365,9 @@ _dashboard_policy_mode = "off" if COLLECTION_ONLY else globals().get("THROTTLE_P
 _dashboard_throttle_policy = globals().get("throttle_policy")
 _dashboard_policy_identity = dict(_dashboard_throttle_policy.identity) if _dashboard_throttle_policy is not None else {}
 _dashboard_live_summary = bool(globals().get("BENCHMARK_LIVE_SUMMARY", False))
+_dashboard_learner = None if COLLECTION_ONLY else globals().get("on_car_learner")
+_dashboard_adjust_trial = globals().get("adjust_on_car_risk")
+_armed_on_car_trial = None
 if _dashboard_policy_mode not in ("off", "shadow", "active"):
     raise ValueError("THROTTLE_POLICY_MODE phải là off, shadow hoặc active")
 if _dashboard_policy_mode != "off" and _dashboard_throttle_policy is None:
@@ -399,6 +409,7 @@ _state = {
     "policy_previous_raw": None,
     "policy_applied_steering": 0.0,
     "policy_applied_throttle": 0.0,
+    "on_car_trace": [],
 }
 
 _record = {
@@ -474,6 +485,8 @@ btn_benchmark_lap = widgets.Button(description="Qua vạch / hết vòng")
 btn_benchmark_sector = widgets.Button(description="Qua mốc đoạn")
 btn_benchmark_contact = widgets.Button(description="Chạm vạch", button_style="warning")
 btn_benchmark_intervention = widgets.Button(description="Can thiệp + STOP", button_style="danger")
+btn_prepare_trial = widgets.Button(description="Chuẩn bị thử ga")
+on_car_status = widgets.HTML(value="<b>Học trên xe:</b> chọn lượt khi STOP")
 benchmark_status = widgets.HTML(value="<b>Benchmark:</b> chưa có lượt chạy")
 btn_shutdown = widgets.Button(
     description="Tắt dashboard/camera", layout=widgets.Layout(width="210px")
@@ -611,6 +624,46 @@ def _sync_benchmark_controls():
     auto_min_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
     benchmark_track.disabled = busy or stopped
     benchmark_observed.disabled = busy or stopped
+    btn_prepare_trial.disabled = busy or stopped or _state["mode"] != MODE_STOP or not AUTO_AVAILABLE
+
+
+def _on_car_context(active_backend, minimum, maximum):
+    return {
+        "track_label": benchmark_track.value.strip(),
+        "camera_size": [CAMERA_WIDTH, CAMERA_HEIGHT],
+        "model": active_backend.identity,
+        "policy_sha256": _dashboard_policy_identity.get("sha256"),
+        "min_throttle": minimum,
+        "max_throttle": maximum,
+        "steering_gain": float(car.steering_gain),
+        "throttle_gain": float(car.throttle_gain),
+        "controller": {key: value for key, value in vars(drive_controller).items()
+                       if not key.startswith("_") and key not in ("min_throttle", "max_throttle")},
+    }
+
+
+def _prepare_on_car_trial(button=None):
+    global _armed_on_car_trial
+    with _state_lock:
+        if _dashboard_learner is None or _state["shutdown"] or _state["mode"] != MODE_STOP:
+            return
+        _armed_on_car_trial = None
+        maximum = float(auto_max_throttle.value)
+        minimum = min(float(auto_min_throttle.value), maximum)
+        if (not benchmark_observed.value or maximum <= minimum or not benchmark_track.value.strip()
+                or _effective_throttle_policy_mode(backend) != "active"
+                or not _dashboard_throttle_policy.supports_limits(minimum, maximum)):
+            on_car_status.value = "Chọn PilotNet, RL active, đúng giới hạn ga và tick ghi quan sát."
+            return
+        context = _on_car_context(backend, minimum, maximum)
+        try:
+            profile = _dashboard_learner.choose(context)
+        except (OSError, ValueError) as error:
+            _log("Không chuẩn bị được lượt học: {}".format(error))
+            on_car_status.value = "Không đọc được trạng thái học. Xe đang STOP."
+            return
+        _armed_on_car_trial = {"version": 1, "profile": profile, "context": context}
+        on_car_status.value = "<b>Đã chọn:</b> {}. Bật AUTO rồi bắt đầu benchmark.".format(profile)
 
 
 def _finish_benchmark(reason="completed", run=None):
@@ -624,7 +677,8 @@ def _finish_benchmark(reason="completed", run=None):
         if run is None:
             return
     try:
-        _benchmark_last_summary = run.finish(reason=reason)
+        summary = run.finish(reason=reason)
+        _benchmark_last_summary = summary
         if _benchmark_run is None and _benchmark_pending is None:
             benchmark_status.value = (
                 "<b>Đã lưu:</b> {} — {}. Chạy cell cuối để so sánh."
@@ -634,6 +688,18 @@ def _finish_benchmark(reason="completed", run=None):
     except Exception as error:
         benchmark_status.value = "<b>Không hoàn tất file benchmark:</b> {}".format(error)
         _log("Benchmark chưa hoàn tất; giữ các file đã ghi để kiểm tra: {}".format(error))
+        return
+    trial = run.metadata["settings"].get("on_car_learning")
+    if trial is not None and _dashboard_learner is not None:
+        try:
+            saved = _dashboard_learner.record(trial["context"], trial["profile"], run.run_id, summary)
+            on_car_status.value = (
+                "Đã ghi kết quả. Chọn lượt mới khi STOP." if saved
+                else "Lượt này thiếu dữ liệu đánh giá hoặc đã được ghi."
+            )
+        except (OSError, ValueError) as error:
+            on_car_status.value = "Benchmark đã lưu. Không cập nhật được trạng thái học."
+            _log("Lỗi lưu kết quả học: {}".format(error))
 
 
 def _load_selected_model(button=None):
@@ -662,6 +728,7 @@ def _load_selected_model(button=None):
             btn_auto.disabled = False
             auto_max_throttle.disabled = False
             auto_min_throttle.disabled = False
+            _sync_benchmark_controls()
             model_status.value = "<b>Model:</b> {} — {}".format(
                 candidate.manifest.get("display_name", candidate.manifest["model_id"]), ", ".join(candidate.providers)
             )
@@ -675,7 +742,7 @@ def _load_selected_model(button=None):
 
 
 def _start_benchmark(button=None):
-    global _benchmark_run, _benchmark_pending
+    global _benchmark_run, _benchmark_pending, _armed_on_car_trial
     with _state_lock:
         if _benchmark_run is not None or _benchmark_pending is not None:
             _log("Lượt benchmark đang chạy; kết thúc trước khi bắt đầu lượt mới")
@@ -709,6 +776,13 @@ def _start_benchmark(button=None):
             "throttle_policy": _throttle_policy_settings(selected_backend),
         }
         observed = bool(benchmark_observed.value)
+        trial = _armed_on_car_trial
+        _armed_on_car_trial = None
+        if trial is not None:
+            if observed and trial["context"] == _on_car_context(selected_backend, min_limit, max_limit):
+                settings["on_car_learning"] = trial
+            else:
+                on_car_status.value = "Cấu hình đã đổi. Lượt này dùng policy gốc."
     try:
         run = BenchmarkRun(
             BENCHMARK_ROOT, selected_backend, settings,
@@ -747,12 +821,16 @@ def _benchmark_event(kind):
         return
     with _state_lock:
         run = _benchmark_run
+        generation = _model_generation
         if run is None:
             _log("Chưa bắt đầu benchmark")
             return
     try:
         run.event(kind)
         _log("Đã ghi sự kiện: {}".format(kind))
+        trial = run.metadata["settings"].get("on_car_learning")
+        if kind == "line_contact" and trial is not None and trial["profile"] != "baseline":
+            _set_mode(MODE_STOP, "trial_contact", expected_generation=generation)
     except RuntimeError:
         _log("Lượt benchmark vừa kết thúc; sự kiện không được thêm")
 
@@ -1263,7 +1341,7 @@ def _save_snapshot(button=None):
 # Mode state machine
 # ------------------------------------------------------------
 def _set_mode(new_mode, reason="", expected_generation=None, require_stale_command=False):
-    global _model_generation, _benchmark_run, _benchmark_pending
+    global _model_generation, _benchmark_run, _benchmark_pending, _armed_on_car_trial
     if new_mode not in (MODE_STOP, MODE_MANUAL, MODE_AUTO):
         raise ValueError("Mode không hợp lệ: {}".format(new_mode))
     with _state_lock:
@@ -1293,6 +1371,9 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
         _state["policy_previous_raw"] = None
         _state["policy_applied_steering"] = 0.0
         _state["policy_applied_throttle"] = 0.0
+        _state["on_car_trace"].clear()
+        if new_mode != MODE_AUTO or previous_mode != MODE_STOP:
+            _armed_on_car_trial = None
         run = _benchmark_run
         _benchmark_run = None
         _benchmark_pending = None
@@ -1473,6 +1554,17 @@ def _on_camera_frame(change):
                             policy_status = "supported"
                             if policy_mode == "active":
                                 policy_risk = policy_recommendation
+                active_run = _benchmark_run
+                trial = active_run.metadata["settings"].get("on_car_learning") if active_run is not None else None
+                profile = trial["profile"] if trial is not None else None
+                trace = _state["on_car_trace"]
+                if (profile not in (None, "baseline") and policy_mode == "active" and policy_status == "supported"
+                        and control_fps >= LOW_CONTROL_FPS and not _state["safety_stop"]):
+                    trace.append((frame_now, raw_steering))
+                    trace[:] = [item for item in trace if item[0] >= frame_now - 0.55]
+                    policy_risk = _dashboard_adjust_trial(profile, policy_risk, trace, min_throttle, max_throttle)
+                else:
+                    trace.clear()
                 controller_options = {"external_risk": policy_risk} if policy_mode == "active" else {}
                 command = drive_controller.update(
                     raw_steering,
@@ -1565,6 +1657,8 @@ def _on_camera_frame(change):
                 "previous_applied_steering": previous_steering,
                 "previous_applied_throttle": previous_throttle, "control_dt": control_dt,
             }
+            if profile is not None:
+                policy_telemetry["on_car_profile"] = profile
             telemetry.update(policy_telemetry)
             telemetry.update({
                 "model_instability": command.instability,
@@ -1713,6 +1807,7 @@ def shutdown_dashboard(button=None, release_camera=True):
         btn_snapshot, btn_gamepad_connect, btn_shutdown,
         btn_load_model, btn_benchmark_start, btn_benchmark_finish,
         btn_benchmark_lap, btn_benchmark_sector, btn_benchmark_contact, btn_benchmark_intervention,
+        btn_prepare_trial,
     ):
         button_widget.disabled = True
     _update_mode_status("dashboard đã tắt")
@@ -1726,6 +1821,7 @@ btn_benchmark_lap.on_click(lambda button: _benchmark_event("lap"))
 btn_benchmark_sector.on_click(lambda button: _benchmark_event("sector"))
 btn_benchmark_contact.on_click(lambda button: _benchmark_event("line_contact"))
 btn_benchmark_intervention.on_click(lambda button: _benchmark_event("intervention"))
+btn_prepare_trial.on_click(_prepare_on_car_trial)
 gamepad.observe(_on_gamepad_connection, names="connected")
 manual_max_throttle.observe(_apply_manual_axes, names="value")
 manual_steering_scale.observe(_apply_manual_axes, names="value")
@@ -1788,7 +1884,7 @@ benchmark_panel = widgets.VBox([
     widgets.HBox([btn_benchmark_start, btn_benchmark_finish]),
     widgets.HBox([btn_benchmark_lap, btn_benchmark_sector, btn_benchmark_contact]),
     btn_benchmark_intervention, benchmark_status,
-])
+] + ([btn_prepare_trial, on_car_status] if _dashboard_learner is not None else []))
 record_panel = widgets.VBox([
     widgets.HTML(
         "<h3>💾 Record</h3>"

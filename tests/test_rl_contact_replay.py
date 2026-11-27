@@ -116,6 +116,32 @@ def test_active_speed_lookahead_is_not_credited_to_the_rl_throttle_action(tmp_pa
         read(path)
 
 
+@pytest.mark.parametrize('learning', [
+    {'profile': 'early_brake', 'version': 1},
+    {'profile': 'straight_plus', 'version': 1},
+    {'profile': 'baseline', 'version': 2},
+    {'version': 1},
+])
+def test_modified_or_unknown_on_car_controls_are_excluded_from_replay(tmp_path, learning):
+    path = make_run(tmp_path, [frame(.55)], [(0., 'lap'), (1., 'lap')])
+    meta_path = path / 'run.json'
+    metadata = json.loads(meta_path.read_text())
+    metadata['settings']['on_car_learning'] = learning
+    meta_path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match='on-car learning'):
+        read(path)
+
+
+def test_on_car_baseline_preserves_rl_contact_evidence(tmp_path):
+    path = make_run(tmp_path, [frame(.55)], [(0., 'lap'), (1., 'lap')])
+    expected = read(path)
+    meta_path = path / 'run.json'
+    metadata = json.loads(meta_path.read_text())
+    metadata['settings']['on_car_learning'] = {'profile': 'baseline', 'version': 1}
+    meta_path.write_text(json.dumps(metadata))
+    assert read(path) == expected
+
+
 def test_reviewed_contact_times_override_the_common_button_delay(tmp_path):
     path = make_run(tmp_path, [frame(.6), frame(1.1, risk=.35), frame(2.2)],
                     [(0., 'lap'), (1., 'lap'), (1.4, 'line_contact'), (2., 'lap'), (3., 'lap')])

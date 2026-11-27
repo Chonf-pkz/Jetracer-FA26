@@ -56,6 +56,12 @@ def _lookahead_info(settings):
     return value if isinstance(value, dict) else {}
 
 
+def _on_car_profile(settings):
+    learning = settings.get('on_car_learning')
+    profile = learning.get('profile') if isinstance(learning, dict) else None
+    return profile if isinstance(profile, str) and profile else None
+
+
 def compare_runs(paths):
     """Return 1--3 finished runs in selection order, with comparability warnings.
 
@@ -85,7 +91,7 @@ def compare_runs(paths):
             if lookahead.get('mode') in ('shadow', 'active'):
                 lookahead_calibrations.append(lookahead)
             settings = {key: value for key, value in settings.items()
-                        if key not in ('throttle_policy', 'speed_lookahead')}
+                        if key not in ('throttle_policy', 'speed_lookahead', 'on_car_learning')}
         configuration = _flatten(settings, 'settings')
         configuration.update(_flatten(source['metadata'].get('model', {}).get('providers'), 'model.providers'))
         configuration.update(_flatten(source['metadata'].get('event_observation'), 'event_observation'))
@@ -153,6 +159,9 @@ def _model_label(model, settings):
     lookahead = _lookahead_info(settings).get('mode')
     if lookahead in ('shadow', 'active'):
         name += ' [Lookahead {}]'.format(lookahead)
+    profile = _on_car_profile(settings)
+    if profile is not None:
+        name += ' [On-car {}]'.format(profile)
     return name
 
 
@@ -282,6 +291,8 @@ def _comparison_html(rows):
             ('Lookahead geometry SHA256', lambda row: _lookahead_info(row.get('settings', {})).get('geometry_sha256')),
             ('Speed planner SHA256', lambda row: _lookahead_info(row.get('settings', {})).get('planner_sha256')),
         ])
+    if any(_on_car_profile(row.get('settings', {})) is not None for row in rows):
+        metrics.append(('On-car learning profile', lambda row: _on_car_profile(row.get('settings', {})) or 'off'))
     body = '<table><tr><th>Metric</th>' + ''.join('<th>' + html.escape(row['run_id']) + '</th>' for row in rows) + '</tr>'
     for name, getter in metrics:
         body += '<tr><th>' + name + '</th>' + ''.join('<td>' + html.escape(_value(getter(row))) + '</td>' for row in rows) + '</tr>'

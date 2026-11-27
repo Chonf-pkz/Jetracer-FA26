@@ -50,6 +50,11 @@ def _run_context(metadata, reference):
     settings = _object(metadata.get('settings'), 'settings')
     if 'speed_lookahead' in settings and _object(settings['speed_lookahead'], 'speed_lookahead').get('mode') == 'active':
         raise ValueError('Active speed lookahead can override RL actions; use off or shadow runs for contact replay')
+    if 'on_car_learning' in settings:
+        learning = _object(settings['on_car_learning'], 'on-car learning')
+        if (type(learning.get('version')) is not int or learning['version'] != 1
+                or learning.get('profile') != 'baseline'):
+            raise ValueError('Contact replay requires the version 1 on-car learning baseline profile')
     policy = _object(settings.get('throttle_policy'), 'throttle_policy')
     if (policy.get('mode') != 'active' or policy.get('kind') != reference.identity['kind']
             or policy.get('model_id') != 'pilotnet'):
