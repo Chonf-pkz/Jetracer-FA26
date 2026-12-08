@@ -238,6 +238,32 @@ def enter_auto(namespace):
     assert namespace["_state"]["mode"] == "AUTO"
 
 
+@pytest.mark.parametrize("dashboard", [dict(model_id="pilotnet", policy_mode="shadow",
+                                          policy=FakeThrottlePolicy())], indirect=True)
+def test_steering_rate_trial_is_stop_only_and_is_saved(dashboard):
+    selector = dashboard["steering_rate_selector"]
+    controller = dashboard["drive_controller"]
+    assert not selector.disabled
+    assert selector.value == controller.steering_rate_limit == 2.40
+    selector.value = 3.00
+    assert controller.steering_rate_limit == 3.00
+    assert dashboard["car"].throttle == 0.0
+
+    enter_auto(dashboard)
+    dashboard["_start_benchmark"]()
+    assert selector.disabled
+    selector.value = 2.40
+    assert selector.value == controller.steering_rate_limit == 3.00
+    settings = dashboard["_benchmark_run"].metadata["settings"]
+    assert settings["steering_rate_limit"] == settings["controller"]["steering_rate_limit"] == 3.00
+
+    dashboard["_set_mode"]("STOP")
+    assert not selector.disabled
+    dashboard["_load_selected_model"]()
+    assert selector.disabled
+    assert selector.value == controller.steering_rate_limit == 2.40
+
+
 def emit_frame(namespace):
     namespace["_on_camera_frame"]({"new": namespace["test_frame"].copy()})
 

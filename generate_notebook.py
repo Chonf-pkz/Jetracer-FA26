@@ -388,6 +388,10 @@ MODEL_INSTABILITY_RESUME = 0.60
 MODEL_INSTABILITY_RESUME_FRAMES = 10
 LOW_CONTROL_FPS = 5.0
 MAX_COMMAND_GAP_SECONDS = 0.5
+BASE_STEERING_RATE_LIMIT = 2.40
+
+if drive_controller is not None:
+    drive_controller.steering_rate_limit = BASE_STEERING_RATE_LIMIT
 
 _state_lock = threading.RLock()
 _state = {
@@ -519,6 +523,11 @@ auto_min_throttle = widgets.FloatSlider(
     description="Auto min throttle", continuous_update=False,
     layout=widgets.Layout(width="430px"),
 )
+steering_rate_selector = widgets.Dropdown(
+    options=[("2.40 (baseline)", BASE_STEERING_RATE_LIMIT), ("3.00 (thử nghiệm)", 3.00)],
+    value=BASE_STEERING_RATE_LIMIT, disabled=True, description="Lái tối đa/s",
+    layout=widgets.Layout(width="430px"),
+)
 record_dataset = widgets.Checkbox(
     value=True, description="Dataset raw + labels.csv (chỉ MANUAL)", indent=False
 )
@@ -617,11 +626,28 @@ def _update_throttle_policy_status(active_backend, status="ready", recommendatio
     )
 
 
+def _can_select_steering_rate():
+    return (AUTO_AVAILABLE and not _state["shutdown"] and _state["mode"] == MODE_STOP
+            and _benchmark_run is None and _benchmark_pending is None
+            and _effective_throttle_policy_mode(backend) == "shadow")
+
+
+def _on_steering_rate_change(change):
+    with _state_lock:
+        if drive_controller is None:
+            return
+        if _can_select_steering_rate():
+            drive_controller.steering_rate_limit = change["new"]
+        else:
+            steering_rate_selector.value = drive_controller.steering_rate_limit
+
+
 def _sync_benchmark_controls():
     busy = _benchmark_run is not None or _benchmark_pending is not None
     stopped = _state["shutdown"]
     auto_max_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
     auto_min_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
+    steering_rate_selector.disabled = not _can_select_steering_rate()
     benchmark_track.disabled = busy or stopped
     benchmark_observed.disabled = busy or stopped
     btn_prepare_trial.disabled = busy or stopped or _state["mode"] != MODE_STOP or not AUTO_AVAILABLE
@@ -713,6 +739,10 @@ def _load_selected_model(button=None):
         auto_max_throttle.value = 0.0
         auto_max_throttle.disabled = True
         auto_min_throttle.disabled = True
+        steering_rate_selector.disabled = True
+        if drive_controller is not None:
+            drive_controller.steering_rate_limit = BASE_STEERING_RATE_LIMIT
+        steering_rate_selector.value = BASE_STEERING_RATE_LIMIT
         try:
             if registry is None or not model_selector.value:
                 raise RuntimeError("Chưa có model export; kiểm tra models/manifest.json")
@@ -1785,6 +1815,7 @@ def shutdown_dashboard(button=None, release_camera=True):
     _stop_recording_internal("Dashboard shutdown")
     _state["mode"] = MODE_STOP
     _state["shutdown"] = True
+    steering_rate_selector.disabled = True
     _set_car(0.0, 0.0)
     if drive_controller is not None:
         drive_controller.reset(initial_throttle=0.0)
@@ -1825,6 +1856,7 @@ btn_prepare_trial.on_click(_prepare_on_car_trial)
 gamepad.observe(_on_gamepad_connection, names="connected")
 manual_max_throttle.observe(_apply_manual_axes, names="value")
 manual_steering_scale.observe(_apply_manual_axes, names="value")
+steering_rate_selector.observe(_on_steering_rate_change, names="value")
 btn_stop.on_click(_on_stop)
 btn_manual.on_click(_on_manual)
 btn_auto.on_click(_on_auto)
@@ -1858,7 +1890,7 @@ auto_panel = widgets.VBox([
             "Tất cả dùng adaptive throttle chung; nạp model đặt max throttle = 0.</p>"
         )
     ),
-    auto_max_throttle, auto_min_throttle,
+    auto_max_throttle, auto_min_throttle, steering_rate_selector,
     widgets.HTML(
         "<p><b>Safety:</b> chỉ cắt ga khi model dao động rất mạnh {} frame; "
         "tự chạy lại sau {} frame ổn định; "
