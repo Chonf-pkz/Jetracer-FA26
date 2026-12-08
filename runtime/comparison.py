@@ -148,6 +148,11 @@ def _policy_info(settings):
     return candidate if isinstance(candidate, dict) else {}
 
 
+def _camera_alignment_info(settings):
+    measurement = settings.get('camera_alignment')
+    return measurement if isinstance(measurement, dict) else {}
+
+
 def _model_label(model, settings):
     name = str(model.get('model_id', '?'))
     policy = _policy_info(settings)
@@ -261,6 +266,8 @@ def _comparison_html(rows):
     metrics = [('Model', lambda row: _model_label(row.get('model', {}), row.get('settings', {}))),
                ('RL throttle mode', lambda row: _policy_info(row.get('settings', {})).get('mode', 'off')),
                ('RL policy SHA256', lambda row: _policy_info(row.get('settings', {})).get('sha256')),
+               ('Auto min throttle', lambda row: row.get('settings', {}).get('min_throttle')),
+               ('Auto max throttle', lambda row: row.get('settings', {}).get('max_throttle')),
                ('Supervision', lambda row: row.get('metadata', {}).get('manifest', {}).get('training', {}).get('supervision')),
                ('Finish reason', lambda row: row.get('finish_reason')),
                ('Track', lambda row: row.get('settings', {}).get('track_label')),
@@ -279,6 +286,11 @@ def _comparison_html(rows):
                ('Preprocessing', lambda row: row.get('metadata', {}).get('manifest', {}).get('preprocessing')),
                ('Steering calibration', lambda row: row.get('metadata', {}).get('manifest', {}).get('steering')),
                ('Segmentation geometry', lambda row: row.get('metadata', {}).get('manifest', {}).get('segmentation'))]
+    if any(_camera_alignment_info(row.get('settings', {})) for row in rows):
+        metrics.extend([
+            ('Camera pitch (deg)', lambda row: _camera_alignment_info(row.get('settings', {})).get('pitch_deg')),
+            ('Camera roll (deg)', lambda row: _camera_alignment_info(row.get('settings', {})).get('roll_deg')),
+        ])
     if any('sector_timing_status' in row for row in rows):
         metrics.extend([
             ('Sector timing status', lambda row: row.get('sector_timing_status')),

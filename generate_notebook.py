@@ -347,6 +347,10 @@ print("Validation records:", RECORDS_ROOT)
 DASHBOARD = r'''# ============================================================
 # 4. OUTPUT: INTERACTIVE CAMERA / MANUAL / AUTO / RECORD
 # ============================================================
+from datetime import timezone
+import json
+from uuid import uuid4
+
 # Chạy lại riêng cell này vẫn an toàn: dashboard cũ được tháo callback trước.
 _previous_dashboard_shutdown = globals().get("shutdown_dashboard")
 if callable(_previous_dashboard_shutdown):
@@ -377,6 +381,31 @@ _benchmark_run = None
 _benchmark_pending = None
 _benchmark_last_summary = None
 _watchdog_stop = threading.Event()
+try:
+    from runtime import camera_alignment as _camera_alignment_module
+except ImportError:
+    _camera_alignment_module = None
+
+_camera_alignment_root = RECORDS_ROOT / "camera_alignment"
+_camera_intrinsics_path = _camera_alignment_root / "intrinsics.json"
+_camera_calibration = None
+_camera_measurement = None
+_camera_samples = []
+_camera_sample_size = None
+_camera_setup_busy = False
+_camera_setup_message = "Chưa có hiệu chuẩn."
+if _camera_alignment_module is None:
+    _camera_setup_message = "Cần chép runtime/camera_alignment.py lên xe."
+elif _camera_intrinsics_path.is_file():
+    try:
+        saved = json.loads(_camera_intrinsics_path.read_text(encoding="utf-8"))
+        if not isinstance(saved, dict) or not saved.get("calibration_id"):
+            raise ValueError("Thiếu mã hiệu chuẩn")
+        saved["calibration"] = _camera_alignment_module.validate_calibration(saved.get("calibration"))
+        _camera_calibration = saved
+        _camera_setup_message = "Đã nạp hiệu chuẩn. Đặt bảng phẳng rồi bấm Đo góc camera."
+    except (OSError, ValueError):
+        _camera_setup_message = "Không đọc được hiệu chuẩn. Hãy lấy mẫu lại."
 
 PREVIEW_FPS = 12.0
 PREVIEW_JPEG_QUALITY = 65
@@ -528,6 +557,21 @@ steering_rate_selector = widgets.Dropdown(
     value=BASE_STEERING_RATE_LIMIT, disabled=True, description="Lái tối đa/s",
     layout=widgets.Layout(width="430px"),
 )
+shadow_floor_preset = widgets.Dropdown(
+    options=[("{:.2f}".format(floor), floor) for floor in (0.60, 0.65, 0.70, 0.75, 0.80, 0.85)],
+    value=0.60, disabled=True, description="Sàn ga thử",
+)
+btn_apply_shadow_floor = widgets.Button(description="Áp dải ga (trần 1.00)", disabled=True,
+                                      layout=widgets.Layout(width="185px"))
+camera_square_mm = widgets.BoundedFloatText(
+    value=(_camera_calibration["calibration"]["square_size_mm"] if _camera_calibration else 20.0),
+    min=5.0, max=100.0, step=0.1, description="Cạnh ô (mm)",
+)
+btn_camera_sample = widgets.Button(description="Lấy mẫu")
+btn_camera_calibrate = widgets.Button(description="Hiệu chuẩn")
+btn_camera_reset_samples = widgets.Button(description="Xóa mẫu")
+btn_camera_measure = widgets.Button(description="Đo góc camera", button_style="primary")
+camera_alignment_status = widgets.Label(value=_camera_setup_message)
 record_dataset = widgets.Checkbox(
     value=True, description="Dataset raw + labels.csv (chỉ MANUAL)", indent=False
 )
@@ -626,7 +670,7 @@ def _update_throttle_policy_status(active_backend, status="ready", recommendatio
     )
 
 
-def _can_select_steering_rate():
+def _can_edit_shadow_settings():
     return (AUTO_AVAILABLE and not _state["shutdown"] and _state["mode"] == MODE_STOP
             and _benchmark_run is None and _benchmark_pending is None
             and _effective_throttle_policy_mode(backend) == "shadow")
@@ -636,10 +680,25 @@ def _on_steering_rate_change(change):
     with _state_lock:
         if drive_controller is None:
             return
-        if _can_select_steering_rate():
+        if _can_edit_shadow_settings():
             drive_controller.steering_rate_limit = change["new"]
         else:
             steering_rate_selector.value = drive_controller.steering_rate_limit
+
+
+def _apply_shadow_floor(button=None):
+    with _state_lock:
+        if not _can_edit_shadow_settings():
+            return
+        auto_max_throttle.value = 1.0
+        auto_min_throttle.value = shadow_floor_preset.value
+    _log("Đã đặt ga {:.2f}–1.00; xe đang STOP".format(auto_min_throttle.value))
+
+
+def _can_use_camera_alignment():
+    return (_camera_alignment_module is not None and not _camera_setup_busy
+            and not _state["shutdown"] and _state["mode"] == MODE_STOP
+            and _benchmark_run is None and _benchmark_pending is None)
 
 
 def _sync_benchmark_controls():
@@ -647,7 +706,17 @@ def _sync_benchmark_controls():
     stopped = _state["shutdown"]
     auto_max_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
     auto_min_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
-    steering_rate_selector.disabled = not _can_select_steering_rate()
+    shadow_disabled = not _can_edit_shadow_settings()
+    steering_rate_selector.disabled = shadow_disabled
+    shadow_floor_preset.disabled = shadow_disabled
+    btn_apply_shadow_floor.disabled = shadow_disabled
+    camera_disabled = not _can_use_camera_alignment()
+    camera_square_mm.disabled = camera_disabled
+    btn_camera_sample.disabled = camera_disabled
+    btn_camera_calibrate.disabled = (camera_disabled or len(_camera_samples)
+                                     < _camera_alignment_module.MIN_CALIBRATION_SAMPLES)
+    btn_camera_reset_samples.disabled = camera_disabled or not _camera_samples
+    btn_camera_measure.disabled = camera_disabled or _camera_calibration is None
     benchmark_track.disabled = busy or stopped
     benchmark_observed.disabled = busy or stopped
     btn_prepare_trial.disabled = busy or stopped or _state["mode"] != MODE_STOP or not AUTO_AVAILABLE
@@ -740,6 +809,8 @@ def _load_selected_model(button=None):
         auto_max_throttle.disabled = True
         auto_min_throttle.disabled = True
         steering_rate_selector.disabled = True
+        shadow_floor_preset.disabled = True
+        btn_apply_shadow_floor.disabled = True
         if drive_controller is not None:
             drive_controller.steering_rate_limit = BASE_STEERING_RATE_LIMIT
         steering_rate_selector.value = BASE_STEERING_RATE_LIMIT
@@ -805,6 +876,8 @@ def _start_benchmark(button=None):
             "benchmark_live_summary": _dashboard_live_summary,
             "throttle_policy": _throttle_policy_settings(selected_backend),
         }
+        if _camera_measurement is not None:
+            settings["camera_alignment"] = dict(_camera_measurement)
         observed = bool(benchmark_observed.value)
         trial = _armed_on_car_trial
         _armed_on_car_trial = None
@@ -1367,6 +1440,99 @@ def _save_snapshot(button=None):
         _log("Không lưu được frame: {}".format(path))
 
 
+def _write_camera_json(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(".{}-{}.tmp".format(path.name, uuid4().hex))
+    try:
+        temporary.write_text(json.dumps(content, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _camera_operation(action):
+    global _camera_setup_busy
+    with _state_lock:
+        if not _can_use_camera_alignment():
+            return
+        frame = _state["last_raw_frame"]
+        if frame is None:
+            camera_alignment_status.value = "Đang chờ khung hình camera."
+            return
+        frame = frame.copy()
+        _camera_setup_busy = True
+        _sync_benchmark_controls()
+    try:
+        action(frame)
+    except (ValueError, OSError, cv2.error) as error:
+        camera_alignment_status.value = "Lỗi camera: {}".format(error)
+    finally:
+        with _state_lock:
+            _camera_setup_busy = False
+            _sync_benchmark_controls()
+
+
+def _capture_camera_sample(frame):
+    global _camera_sample_size
+    image_size = tuple(frame.shape[1::-1])
+    if _camera_samples and _camera_sample_size != image_size:
+        raise ValueError("Độ phân giải đã đổi. Hãy xóa mẫu và lấy lại.")
+    corners = _camera_alignment_module.find_corners(frame)
+    if any(np.sqrt(np.mean((corners - previous) ** 2)) < 4.0 for previous in _camera_samples):
+        raise ValueError("Mẫu quá giống ảnh trước. Di chuyển và nghiêng bảng rồi lấy lại.")
+    _camera_samples.append(corners)
+    _camera_sample_size = image_size
+    camera_alignment_status.value = "Đã lấy {} mẫu; cần ít nhất {} mẫu khác góc.".format(
+        len(_camera_samples), _camera_alignment_module.MIN_CALIBRATION_SAMPLES,
+    )
+
+
+def _reset_camera_samples(frame):
+    _camera_samples.clear()
+    camera_alignment_status.value = "Đã xóa mẫu đang thu. Có thể lấy lại từ đầu."
+
+
+def _calibrate_camera(frame):
+    global _camera_calibration, _camera_measurement
+    if not _camera_samples:
+        raise ValueError("Chưa lấy mẫu bảng caro.")
+    calibration = _camera_alignment_module.calibrate(
+        _camera_samples, _camera_sample_size, camera_square_mm.value,
+    )
+    saved = {"calibration_id": uuid4().hex, "created_utc": datetime.now(timezone.utc).isoformat(),
+             "calibration": calibration}
+    _write_camera_json(_camera_intrinsics_path, saved)
+    _camera_calibration = saved
+    _camera_measurement = None
+    _camera_samples.clear()
+    camera_alignment_status.value = (
+        "Đã hiệu chuẩn, sai số chiếu lại {:.2f} px. Đặt bảng phẳng rồi bấm Đo góc camera."
+        .format(calibration["reprojection_error_px"])
+    )
+
+
+def _measure_camera_pose(frame):
+    global _camera_measurement
+    if _camera_calibration is None:
+        raise ValueError("Hãy hiệu chuẩn trước khi đo góc.")
+    _camera_measurement = None
+    calibration = _camera_calibration["calibration"]
+    measurement = _camera_alignment_module.measure(frame, calibration)
+    stamp = datetime.now(timezone.utc)
+    snapshot = _camera_alignment_root / "angle_{}.jpg".format(stamp.strftime("%Y%m%d_%H%M%S_%f"))
+    if not cv2.imwrite(str(snapshot), frame):
+        raise OSError("Không lưu được ảnh đo góc.")
+    measurement.update(calibration_id=_camera_calibration["calibration_id"],
+                       measured_utc=stamp.isoformat(), image_size=calibration["image_size"],
+                       snapshot=snapshot.relative_to(RECORDS_ROOT).as_posix())
+    _write_camera_json(snapshot.with_suffix(".json"), measurement)
+    _camera_measurement = measurement
+    camera_alignment_status.value = "Chúc {:+.2f}° · Nghiêng {:+.2f}° · Sai số {:.2f} px".format(
+        measurement["pitch_deg"], measurement["roll_deg"], measurement["reprojection_error_px"],
+    )
+
+
 # ------------------------------------------------------------
 # Mode state machine
 # ------------------------------------------------------------
@@ -1375,6 +1541,9 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
     if new_mode not in (MODE_STOP, MODE_MANUAL, MODE_AUTO):
         raise ValueError("Mode không hợp lệ: {}".format(new_mode))
     with _state_lock:
+        if _camera_setup_busy and new_mode != MODE_STOP:
+            _log("Đang xử lý bảng caro. Chờ kết quả trước khi chạy xe.")
+            return False
         if expected_generation is not None and expected_generation != _model_generation:
             return False
         if require_stale_command and (
@@ -1815,7 +1984,7 @@ def shutdown_dashboard(button=None, release_camera=True):
     _stop_recording_internal("Dashboard shutdown")
     _state["mode"] = MODE_STOP
     _state["shutdown"] = True
-    steering_rate_selector.disabled = True
+    _sync_benchmark_controls()
     _set_car(0.0, 0.0)
     if drive_controller is not None:
         drive_controller.reset(initial_throttle=0.0)
@@ -1857,6 +2026,11 @@ gamepad.observe(_on_gamepad_connection, names="connected")
 manual_max_throttle.observe(_apply_manual_axes, names="value")
 manual_steering_scale.observe(_apply_manual_axes, names="value")
 steering_rate_selector.observe(_on_steering_rate_change, names="value")
+btn_apply_shadow_floor.on_click(_apply_shadow_floor)
+btn_camera_sample.on_click(lambda button: _camera_operation(_capture_camera_sample))
+btn_camera_calibrate.on_click(lambda button: _camera_operation(_calibrate_camera))
+btn_camera_reset_samples.on_click(lambda button: _camera_operation(_reset_camera_samples))
+btn_camera_measure.on_click(lambda button: _camera_operation(_measure_camera_pose))
 btn_stop.on_click(_on_stop)
 btn_manual.on_click(_on_manual)
 btn_auto.on_click(_on_auto)
@@ -1891,6 +2065,7 @@ auto_panel = widgets.VBox([
         )
     ),
     auto_max_throttle, auto_min_throttle, steering_rate_selector,
+    widgets.HBox([shadow_floor_preset, btn_apply_shadow_floor]),
     widgets.HTML(
         "<p><b>Safety:</b> chỉ cắt ga khi model dao động rất mạnh {} frame; "
         "tự chạy lại sau {} frame ổn định; "
@@ -1941,12 +2116,26 @@ safety_panel = widgets.VBox([
     ),
 ])
 
-tabs = widgets.Tab(children=[manual_panel, auto_panel, record_panel, benchmark_panel, safety_panel])
+camera_alignment_panel = widgets.VBox([
+    widgets.HTML(
+        "<h3>Góc camera</h3>"
+        "<p>Khi xe STOP, lấy ít nhất 8 mẫu bảng caro 9 × 6 giao điểm trong. "
+        "Di chuyển bảng qua các vùng ảnh, đổi khoảng cách và độ nghiêng giữa các mẫu.</p>"
+        "<p>Sau khi hiệu chuẩn, đặt bảng phẳng trên sa bàn trước xe để đo góc chúc và nghiêng. "
+        "Đo lại sau mỗi lần chỉnh gá camera.</p>"
+    ),
+    camera_square_mm,
+    widgets.HBox([btn_camera_sample, btn_camera_calibrate, btn_camera_reset_samples]),
+    btn_camera_measure, camera_alignment_status,
+])
+tabs = widgets.Tab(children=[manual_panel, auto_panel, record_panel, benchmark_panel,
+                            safety_panel, camera_alignment_panel])
 tabs.set_title(0, "Manual")
 tabs.set_title(1, "Auto")
 tabs.set_title(2, "Record")
 tabs.set_title(3, "Benchmark")
 tabs.set_title(4, "Safety")
+tabs.set_title(5, "Góc camera")
 
 camera_panel = widgets.VBox([
     widgets.HTML("<h3>📷 Camera live</h3>"),

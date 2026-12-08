@@ -264,6 +264,62 @@ def test_steering_rate_trial_is_stop_only_and_is_saved(dashboard):
     assert selector.value == controller.steering_rate_limit == 2.40
 
 
+@pytest.mark.parametrize("dashboard", [dict(model_id="pilotnet", policy_mode="shadow",
+                                          policy=FakeThrottlePolicy(supported=False))], indirect=True)
+def test_shadow_floor_presets_apply_in_stop_and_record_actual_limits(dashboard):
+    preset = dashboard["shadow_floor_preset"]
+    assert [value for _, value in preset.options] == [0.60, 0.65, 0.70, 0.75, 0.80, 0.85]
+    assert dashboard["auto_max_throttle"].value == 0.0
+    preset.value = 0.75
+    dashboard["_apply_shadow_floor"]()
+    assert dashboard["auto_min_throttle"].value == 0.75
+    assert dashboard["auto_max_throttle"].value == 1.0
+    assert dashboard["car"].throttle == 0.0
+
+    dashboard["_set_mode"]("AUTO")
+    assert preset.disabled
+    preset.value = 0.85
+    dashboard["_apply_shadow_floor"]()
+    assert dashboard["auto_min_throttle"].value == 0.75
+    dashboard["_start_benchmark"]()
+    settings = dashboard["_benchmark_run"].metadata["settings"]
+    assert (settings["min_throttle"], settings["max_throttle"]) == (0.75, 1.0)
+    assert settings["throttle_policy"]["mode"] == "shadow"
+    emit_frame(dashboard)
+    assert dashboard["_state"]["mode"] == "AUTO"
+    assert dashboard["car"].throttle >= 0.75
+
+
+def test_camera_calibration_persists_measurement_and_records_it_in_benchmark(dashboard):
+    samples = iter(range(8))
+    camera_module = types.SimpleNamespace(
+        MIN_CALIBRATION_SAMPLES=8,
+        find_corners=lambda frame: np.full((54, 1, 2), 8.0 * next(samples)),
+        calibrate=lambda corners, size, mm: {"schema_version": 1, "image_size": list(size),
+                                             "square_size_mm": mm, "sample_count": len(corners),
+                                             "reprojection_error_px": 0.25},
+        measure=lambda frame, calibration: {"pitch_deg": 18.0, "roll_deg": -2.0,
+                                            "reprojection_error_px": 0.30},
+    )
+    dashboard["_camera_alignment_module"] = camera_module
+    dashboard["_state"]["last_raw_frame"] = dashboard["test_frame"]
+    for _ in range(8):
+        dashboard["_camera_operation"](dashboard["_capture_camera_sample"])
+    dashboard["_camera_operation"](dashboard["_calibrate_camera"])
+    dashboard["_camera_operation"](dashboard["_measure_camera_pose"])
+    path = dashboard["RECORDS_ROOT"] / "camera_alignment"
+    assert (path / "intrinsics.json").is_file()
+
+    enter_auto(dashboard)
+    dashboard["_start_benchmark"]()
+    settings = dashboard["_benchmark_run"].metadata["settings"]
+    measured = settings["camera_alignment"]
+    assert (measured["pitch_deg"], measured["roll_deg"]) == (18.0, -2.0)
+    assert measured["calibration_id"]
+    assert (dashboard["RECORDS_ROOT"] / measured["snapshot"]).is_file()
+    dashboard["_camera_operation"](lambda frame: pytest.fail("Camera work started while AUTO"))
+
+
 def emit_frame(namespace):
     namespace["_on_camera_frame"]({"new": namespace["test_frame"].copy()})
 
