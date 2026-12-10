@@ -1,0 +1,151 @@
+# Ngữ cảnh dự án JetRacer FA26 — Smart City (cập nhật 10/12/2026)
+
+
+**Cách đọc:** mục nào ghi "đã xác minh" nghĩa là có file bằng chứng trong repo hoặc đo trên xe. Mục ghi "chưa xác minh" hoặc "suy luận" thì chưa chắc. Nguồn chính của thể lệ là file `C:\Users\ASUS\Downloads\Thể_lệ_JetRacer_FA2026.docx` (ngoài repo); ghi chú vận hành xe cũ của người dùng là `C:\Users\ASUS\Downloads\Hướng dẫn JetRacer.docx` (ngoài repo, chưa kiểm chứng lại).
+
+## 1. Cuộc thi
+
+**Jetson AI Racer Challenge – Fall 2026** (FPT University, TP.HCM; FIT, AiTA Lab, CLB FARPC). Đội 1–3 người. Người dùng đứng top 4 Speed Track ở Vòng loại (hạng chính xác chưa ghi; điểm thưởng chỉ dành cho hạng 1–3) và đã vào Chung kết.
+
+| Mốc | Ngày |
+|---|---|
+| Vòng loại Speed Track (đã xong) | 29/11/2026 |
+| Shared Lab đợt 2 (dùng xe luyện tập, ca tối đa 2 giờ) | 30/11 – 19/12/2026 |
+| Workshop 3: Sensor Fusion và ra quyết định (Smart City) | 09/12/2026 |
+| Hạn nộp Technical Paper (kèm video, mã nguồn, log vận hành) | 20/12/2026 23:59 |
+| **Chung kết Smart City, Oral Defense, trao giải** | **27/12/2026** |
+
+Thể lệ này chỉ là văn bản khung. Quy định chi tiết (công thức điểm, lỗi trừ điểm, checkpoint, giới hạn thời gian, kịch bản, định dạng log, danh mục tham số được chỉnh) nằm trong **Technical Guideline của Vòng chung kết**. **Người dùng chưa có tài liệu đó** tại thời điểm viết. Đây là thông tin quan trọng nhất còn thiếu.
+
+### Cơ cấu điểm chung cuộc (thang 100 + thưởng)
+
+0,70 × điểm Smart City + 0,20 × Technical Paper + 0,10 × Oral Defense, rồi cộng điểm thưởng Speed Track (hạng 1/2/3 được 10/7/5, ngoài thang 100).
+
+| Bài | Điểm | Cảm biến chủ đạo | Chi tiết điểm |
+|---|---|---|---|
+| 1 – SEE | 35 | Camera | Bám làn và đúng thứ tự điểm dừng 12; biển báo 13 (STOP, giới hạn tốc độ, rẽ trái, rẽ phải, đi thẳng, cấm đi ngược chiều, người đi bộ); đèn tín hiệu 6; dừng đúng vạch 4. Vượt đèn đỏ hủy toàn bộ lượt chạy. |
+| 2 – SENSE | 35 | LiDAR | Vật cản tĩnh công bố trước 8; nhiều vật cản đồng thời 8; vật cản vị trí không công bố trước 9; khu thiếu sáng, hành lang hẹp 5; vật cản thấp dưới mặt phẳng quét LiDAR 5. |
+| 3 – DECIDE | 30 | Camera và LiDAR (bắt buộc cả hai) | Nút giao xung đột (biển bắt rẽ trái nhưng làn trái bị chặn hoàn toàn) 15; dừng đỗ tại ô quy định 15. |
+
+Điều kiện đỗ: toàn bộ thân xe trong vạch, dừng hẳn ≥ 3 giây, sai số so với tâm ô ≤ 10 cm, lệch hướng ≤ 15°, số lần chỉnh hướng ≤ 3. Chỉ làm Bài 1 và 2 thì tối đa 70/100.
+
+Quy tắc dễ bị bỏ sót:
+- Phiên A (Bài 1 + 2, một lượt chạy chung) 2 lượt, mỗi lượt ≤ 4 phút. Phiên B (Bài 3) 2 lượt, mỗi lượt ≤ 5 phút. Điểm mỗi bài = 0,6 × lượt cao + 0,4 × lượt thấp. (Thể lệ nói hai phiên chạy song song trên hai sa bàn; vì BTC xác nhận chỉ có một sa bàn, lịch thực tế chưa rõ.)
+- Bốc thăm kịch bản 5 phút trước mỗi lượt (≥ 4 kịch bản độ khó tương đương; hai lượt dùng hai kịch bản khác nhau). 3 phút chuẩn bị tại vạch xuất phát.
+- **Mã nguồn và trọng số bị niêm phong** sau khi kiểm tra thiết bị. Trong thời gian chuẩn bị chỉ được chỉnh các tham số trong danh mục BTC cho phép. Mục đích ghi rõ: chống lập trình cứng theo một bố trí sa bàn cố định (mục 8.6d, 8.11c).
+- Lượt thi phải tự động; can thiệp thủ công kết thúc lượt, chấm theo phần đã xong.
+- **Log vận hành (mục 8.6e):** nộp "rosbag hoặc định dạng tương đương". Phần thi có cảm biến bắt buộc **không được tính điểm nếu log không thể hiện cảm biến đó**. Log hợp lệ phải thể hiện (i) luồng dữ liệu của cảm biến liên tục về tần suất và mốc thời gian suốt lượt chạy, (ii) dữ liệu được đưa vào pipeline xử lý/ra quyết định (qua log của khối xử lý, không chỉ ghi thụ động), (iii) mốc thời gian khớp hành vi xe. Tổ kỹ thuật kiểm tra khả năng ghi log trước lượt đầu (8.11b) và đội phải bàn giao log ngay sau mỗi lượt; không bàn giao thì coi như không có (8.11g).
+- Technical Paper 6–8 trang (IEEE rút gọn), đề mục bắt buộc Introduction, Related Work, Method, Experimental Setup, Results, Discussion, Limitation, References. Oral Defense 6 phút trình bày + 6 phút hỏi đáp.
+- Tie-break: điểm Smart City, rồi Bài 3, Technical Paper, Oral Defense, hạng Speed Track, số lỗi, thời gian Bài 3.
+
+### Shared Lab và thiết bị
+
+4 JetRacer chính và 2 xe dự phòng có cấu hình tương đương (cùng Jetson Nano, camera IMX219 160°, LiDAR 2D cùng loại, servo, pin, **cùng phiên bản OS/ROS**). BTC có quyền khôi phục xe về trạng thái gốc bất cứ lúc nào; dữ liệu không sao lưu sẽ mất. Phải tuân thủ quy định cài package, không đổi phần cứng. Chưa rõ xe thi ngày 27/12 là xe nào.
+
+## 2. Sa bàn thi (đã xác nhận với người dùng)
+
+- **Chỉ có một sa bàn vật lý.** Người dùng nói tài liệu cũ có lỗi khi nhắc cấu hình A/B (hai sa bàn song song) và BTC đã xác nhận chỉ dùng một. Đừng suy ra có hai sa bàn.
+- Hình dạng (từ sơ đồ trong thể lệ, chú thích "Hình 2. Sơ đồ sa bàn Smart City Decide"): đường dạng lưới quanh sáu khối chữ nhật xếp ba cột × hai hàng. Sơ đồ chỉ minh họa, **không có kích thước, tỉ lệ hay tọa độ**. Đường **hai chiều**.
+- BTC bố trí biển báo và vật cản trong ngày thi (loại biển được công bố trước). Khi luyện tập, đội tự bố trí được.
+- Chưa xác nhận: các yếu tố riêng của Bài 3 (khu thiếu sáng, nút giao xung đột, ô đỗ) nằm ở đâu trên sa bàn duy nhất này. Thể lệ có hai hình đều đánh số "Hình 2" (một "Decide", một "See & Sense"); mới chỉ xem hình Decide.
+
+## 3. Xe và phần mềm trên xe
+
+Đã xác minh trên xe `jetracer-5` ngày 10/12/2026 (xem `benchmark/smartcity-f1/jetracer-5-20261210T093028Z/`):
+
+| Thành phần | Chi tiết |
+|---|---|
+| Hệ thống | Jetson Nano, **ROS 1 Melodic** (1.14.13), `catkin_ws` với gói `jetracer_ros`, đồng hồ đúng giờ. Python hệ thống 3.6 chỉ suy ra từ đường dẫn `python3.6` trong notebook và ghi chú cũ, **chưa đo** |
+| LiDAR | `/scan` (`sensor_msgs/LaserScan`), node `/rplidarNode`, frame `laser_frame`, **8,04 Hz** |
+| Camera | `/csi_cam_0/image_raw` (`sensor_msgs/Image`), node `/csi_cam_0` (gscam), 640×480, **20,0 Hz**, frame `/csi_cam_0_link`. Bật bằng `csi_camera.launch` riêng (gscam trong `slam.launch` không chạy được ở lượt này). Ảnh thô ≈ **18,6 MB/s** |
+| Odometry | `/odom` (`nav_msgs/Odometry`, node `/odom_ekf_node`) 23,5 Hz. **Nghi ngờ** xem mục 6 |
+| Lệnh lái | `/cmd_vel` (`geometry_msgs/Twist`); node `/jetracer` nghe, không ai phát khi xe đứng yên |
+| Khác (chỉ biết là tồn tại) | `/imu`, `/odom_raw`, `/odom_combined`, `/motor/lset|rset|lvel|rvel` (Int32), `/tf`, `/tf_static`. Nguồn vật lý của IMU/encoder **chưa xác minh**; thể lệ không nhắc hai cảm biến này |
+
+Theo ghi chú cũ của người dùng (chưa kiểm chứng): Waveshare JetRacer ROS AI Kit, RPLIDAR A1, PCA9685, lái Ackermann qua servo. Lệnh khởi động: `roslaunch jetracer slam.launch` (SLAM gmapping). **Cảnh báo cơ khí trong ghi chú cũ:** dải PWM servo an toàn là 600–2400 µs; mở tới 500–2500 có thể kẹt cơ khí, sụt áp. Notebook Speed Track hiện đặt 500–2500 (`generate_notebook.py`, dòng khoảng 217). Cần cân nhắc trước khi chạy lái thật.
+
+**Hai cách chạy xe không dùng chung được:**
+- Speed Track: `generate_notebook.py` dùng `jetcam.csi_camera.CSICamera` và `jetracer.nvidia_racecar.NvidiaRacecar` trực tiếp (không qua ROS), xuất `live_inference.ipynb`.
+- ROS: `gscam` giữ camera, node `/jetracer` ghi PCA9685 theo `/cmd_vel`.
+Chỉ một bên mở camera và ghi motor cùng lúc. Lệnh lái từ notebook **không đi qua `/cmd_vel`** nên không vào bag.
+
+Chạy lệnh ROS trên **Jetson** (terminal JupyterLab `http://<JETSON_IP>:8888`) hoặc VM Ubuntu đã đặt `ROS_MASTER_URI`; không chạy trên laptop Windows (không có ROS).
+
+## 4. Việc đã làm trước Smart City (Speed Track)
+
+Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, MobileNetV3-Small, lane segmentation + hình học), train trên PC, export ONNX, runtime cho Nano, notebook điều khiển và benchmark từng lượt, bộ điều khiển ga thích nghi, học throttle trên xe, hiệu chỉnh pitch/roll bằng bàn cờ. Chi tiết ở `README.md`, `docs/phase-status.md`, `docs/benchmark-protocol.md`, `docs/model-contract.md`. Không có encoder: ga là lệnh chuẩn hóa, không phải tốc độ đo. Smart City chưa có pipeline nhận biển báo, đèn, vật cản hay hợp nhất cảm biến.
+
+## 5. Kế hoạch F1–F4 (mục tiêu dài hạn do người dùng đặt)
+
+Đánh giá của trợ lý (không phải thể lệ): điểm chấm trực tiếp là các lượt chạy, log, paper và Oral Defense. F2–F4 là công cụ hỗ trợ, không được chấm riêng. Với thời gian còn lại (Shared Lab hết 19/12), F1 và đường ra quyết định bằng camera + LiDAR quan trọng hơn bản đồ 3D, RL hay mô phỏng.
+
+### F1 — Ghi và phát lại dữ liệu
+
+| Phần | Trạng thái |
+|---|---|
+| F1.1 Kiểm kê nguồn dữ liệu | **Xong về cơ bản** (mục 3). Công cụ: `tools/probe_smartcity_topics.py` |
+| F1.2 Ghi một lượt chạy | **Chạy được thật trên xe**: `tools/record_run.py` (bọc `rosbag record`), `tools/check_bag.py` (đo số message, tần suất, khoảng trống, mức phủ, độ lệch stamp). Hai bag ngắn đã ghi đúng: `stationary` 20 s và `driven` 30 s, camera + LiDAR liên tục |
+| F1.3 Phát lại trên laptop | **Chưa làm.** Bag chỉ nằm trên Jetson, laptop chỉ có file JSON/log và mã băm `raw-bags.sha256` |
+| Log quyết định | Chỉ có khung `runtime/decision_log.py`, chưa có nơi nào gọi vì pipeline Smart City chưa có |
+
+Các việc chưa xong của F1 (cần xe trừ khi ghi chú khác):
+1. Lệnh lái chưa vào bag: lượt `driven` không có `/cmd_vel` và chưa biết xe có chạy thật không.
+2. Chưa thử lượt dài 4–5 phút (ảnh thô ≈ 4,5–5,6 GB mỗi lượt theo ngoại suy) và chưa biết dung lượng trống của thẻ nhớ.
+3. Chưa có `camera_info`, chưa ghi `/tf_static`; nguồn `/imu`, `/odom_raw` chưa rõ.
+4. Hai bag chưa được sao lưu về laptop (rủi ro BTC khôi phục xe).
+5. Khối ra quyết định (8.6e ii) và định dạng log chính thức chưa có (cần Technical Guideline).
+6. Việc không cần xe đã đề xuất nhưng **chưa làm**: cập nhật `record_run.py` (file cấu hình topic đã kiểm chứng, kiểm tra dung lượng theo thời lượng dự định, sửa thông báo `not in bag` của `check_bag.py`) và viết sổ tay phiên 2 trên xe.
+
+### F2 — Dựng bản đồ sa bàn và ước lượng vị trí (chưa bắt đầu)
+
+Ý tưởng: camera tìm vạch làn, chiếu xuống mặt đường (đã có tiền đề hiệu chỉnh bàn cờ ở `runtime/camera_alignment.py`), LiDAR 2D hỗ trợ định vị; bản đồ nền một sa bàn cố định, biển báo và vật cản theo từng kịch bản. Rủi ro đã biết: odometry nghi ngờ; LiDAR 2D không thấy vạch sơn hay vật thấp dưới mặt phẳng quét; chưa có kích thước thật của sa bàn; **chưa rõ bản đồ lưu sẵn có hợp lệ không** theo 8.6d (cần hỏi BTC).
+
+### F3 — Dashboard hiển thị và thiết kế kịch bản (chưa bắt đầu)
+
+Bản đồ 2D từ trên xuống, vị trí xe ước lượng, kéo thả vật cản và biển báo, lưu kịch bản; phát lại lượt chạy. Phụ thuộc F1.3 và F2. Bản 3D chỉ làm sau, dùng cùng tọa độ 2D.
+
+### F4 — Mô phỏng hình học xe (chưa bắt đầu)
+
+Mô hình xe đạp động học, đổi chiều dài/rộng/chiều dài cơ sở/góc lái tối đa, kiểm tra va chạm và ôm cua. Mô phỏng camera/LiDAR, học liên tục và reinforcement learning là phạm vi "phiên bản sau", khó kịp tiến độ.
+
+## 6. Phát hiện và rủi ro đang mở
+
+- **Odometry đáng ngờ** (suy luận từ `slam-20261210T093007Z.log`, chưa tìm nguyên nhân): trong 1.041 lần cập nhật gmapping, x và y luôn bằng 0, yaw chỉ tăng (≈ 4°/s lúc đầu, ≈ 7°/s trong lúc ghi `stationary`). Chưa dùng `/odom` làm nguồn vị trí.
+- LiDAR 2D: thể lệ nói thẳng vật thấp dưới mặt phẳng quét chỉ camera thấy được, và khu thiếu sáng buộc dựa vào LiDAR. Pipeline phải dùng cả hai.
+- Log SLAM kết thúc khoảng 09:39:03Z, trước lượt `driven` lúc 09:40:48Z, nên không phản ánh lượt đó.
+- Tên và nhãn file khớp với nội dung (đã kiểm), nhưng nhãn "driven" chưa có bằng chứng xe thật sự chạy.
+
+## 7. Câu hỏi mở
+
+1. Technical Guideline của Chung kết: định dạng log, ngưỡng, danh mục tham số được chỉnh, kịch bản, checkpoint.
+2. Bản đồ lưu sẵn trên xe có được dùng khi thi không (8.6d)?
+3. Ghi ảnh nén thay cho ảnh thô có được chấp nhận không?
+4. BTC có cấp launch/package riêng cho ngày thi, hay vẫn dùng `jetracer_ros` hiện tại?
+5. Lượt `driven` điều khiển bằng cách nào, và xe có chạy không?
+6. Xe thi ngày 27/12 là xe nào, cấu hình có đúng như `jetracer-5`?
+7. Còn bao nhiêu ca Shared Lab đến 19/12?
+8. Kích thước thật của sa bàn và vị trí các yếu tố riêng của Bài 3.
+
+## 8. File bằng chứng và công cụ trong repo
+
+| Đường dẫn | Nội dung |
+|---|---|
+| `benchmark/smartcity-f1/jetracer-5-20261210T093028Z/` | Log từ xe ngày 10/12: `topics.json`, `rostopic-list.log`, `sensor-check.log`, `camera-*.log`, `slam-*.log`, `*.meta.json`, `*.end.json`, `*.check.json`, `raw-bags.sha256`. File `.bag` không có trong repo |
+| `tools/probe_smartcity_topics.py` | Kiểm kê tên và kiểu topic. Chỉ đọc |
+| `tools/record_run.py` | Ghi một lượt (ROS 1). Từ chối nếu topic chưa có publisher, sẽ ghi đè, hay thiếu dung lượng. Không phát lệnh lái |
+| `tools/check_bag.py` | Báo cáo đo từ bag. Python 2.7 hoặc 3 (chưa thử trên 2.7 thật). Không có ngưỡng mặc định |
+| `runtime/decision_log.py` | Khung JSON-lines cho quyết định lái, chưa được gọi |
+| `docs/smartcity-f1-car-session.md` | Sổ tay buổi 1 trên xe (đã chạy) |
+| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | 53 kiểm thử giả lập, không cần ROS, **không phải kết quả trên xe** |
+
+Chạy kiểm thử mới: `python -m pytest tests/test_smartcity_topic_inventory.py tests/test_smartcity_record_run.py tests/test_smartcity_check_bag.py tests/test_decision_log.py -q`.
+
+## 9. Quy tắc làm việc đã thống nhất
+
+- Trả lời bằng tiếng Việt, ngắn và cụ thể; ghi rõ phần nào đã xác minh, phần nào chưa.
+- Không bịa dữ liệu, số đo, topic, tần suất hay frame ID. Không coi kết quả kiểm thử giả lập là kết quả trên xe. Thiếu xe hoặc dữ liệu thì làm phần tĩnh và kiểm thử giả lập, rồi đánh dấu "chưa xác minh".
+- Không đổi pipeline Speed Track, notebook đang chạy, driver, package trên Jetson hay cài đặt của BTC. Không phát lệnh motor/servo từ công cụ ghi dữ liệu. Không tự thêm encoder hoặc IMU vào giả định.
+- Không giả định ROS 1 hay 2 ngoài những gì đã đo (hiện đã đo: ROS 1 Melodic trên `jetracer-5`). Không đoán thông số từ tên sản phẩm.
+- Không tự chuyển sang bước sau khi bước hiện tại chưa chốt (F1.1 → F1.2 → ... → F2–F4).
+- Lệnh ROS chạy trên Jetson, không chạy trên laptop. Không commit nếu người dùng chưa yêu cầu.
+- Công cụ phải tương thích Python 3.6 (xe), `check_bag.py` còn phải tương thích Python 2.7.
