@@ -1,0 +1,6 @@
+# Laptop-side Smart City tools (bag replay). Not used on the Jetson and not
+# part of the Speed Track pipeline. rosbags reads ROS 1 .bag files without ROS.
+rosbags>=0.9.20
+numpy>=1.23
+Pillow>=9
+pytest>=8

@@ -267,6 +267,11 @@ Kết quả thực tế:
 sha256sum ~/smartcity-f1/runs/*/long4min_*.bag ~/smartcity-f1/runs/*/driven2_*.bag 2>/dev/null || sha256sum ~/smartcity-f1/runs/long4min_*.bag ~/smartcity-f1/runs/driven2_*.bag
 ```
 4. Tắt Jetson bằng `sudo poweroff`.
+5. **[LAPTOP]** Xem bag bằng công cụ phát lại (lần đầu trên bag thật; chạy ở thư mục repo):
+```powershell
+.venv\Scripts\python.exe tools/replay_bag.py <DUONG_DAN_BAG> --out-dir <THU_MUC_MOI> --rate 2
+```
+Mở `<THU_MUC_MOI>eplay.html`. Nếu báo `Unsupported image encoding`, gửi nguyên văn encoding; nếu báo nhiều topic cùng loại, thêm `--image-topic` hoặc tương tự.
 
 ## Gửi lại cho Claude
 

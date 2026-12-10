@@ -85,7 +85,7 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 |---|---|
 | F1.1 Kiểm kê nguồn dữ liệu | **Xong về cơ bản** (mục 3). Công cụ: `tools/probe_smartcity_topics.py` |
 | F1.2 Ghi một lượt chạy | **Chạy được thật trên xe**: `tools/record_run.py` (bọc `rosbag record`), `tools/check_bag.py` (đo số message, tần suất, khoảng trống, mức phủ, độ lệch stamp). Hai bag ngắn đã ghi đúng: `stationary` 20 s và `driven` 30 s, camera + LiDAR liên tục |
-| F1.3 Phát lại trên laptop | **Chưa làm.** Bag chỉ nằm trên Jetson, laptop chỉ có file JSON/log và mã băm `raw-bags.sha256` |
+| F1.3 Phát lại trên laptop | **Công cụ đã viết, chưa thử trên bag thật.** `tools/replay_bag.py` đọc bag bằng `rosbags` (không cần ROS), xuất `replay.html` có thanh trượt: camera, LiDAR nhìn từ trên xuống, lệnh lái, odom, dòng thời gian từng topic, tuổi của khung camera/quét LiDAR. Kiểm thử bằng bag giả (18 test) và mở trang trong trình duyệt với bag giả. Bag thật vẫn nằm trên Jetson, laptop chưa có file `.bag` nào |
 | Log quyết định | Chỉ có khung `runtime/decision_log.py`, chưa có nơi nào gọi vì pipeline Smart City chưa có |
 
 Các việc chưa xong của F1 (cần xe trừ khi ghi chú khác):
@@ -94,7 +94,8 @@ Các việc chưa xong của F1 (cần xe trừ khi ghi chú khác):
 3. Chưa có `camera_info`, chưa ghi `/tf_static`; nguồn `/imu`, `/odom_raw` chưa rõ.
 4. Hai bag chưa được sao lưu về laptop (rủi ro BTC khôi phục xe).
 5. Khối ra quyết định (8.6e ii) và định dạng log chính thức chưa có (cần Technical Guideline).
-6. Đã làm ở máy không có xe (10/12/2026, kiểm thử giả lập, **chưa chạy trên xe**): `record_run.py` có `--preset` (file `configs/smartcity_record_jetracer5.json`, chỉ chứa topic đã kiểm chứng) và `--expect-mb-per-s` (từ chối lượt có thời lượng nếu thẻ nhớ không chứa nổi, chừa 25%); `check_bag.py` đổi thông báo topic không có message; `.gitignore` thêm `*.bag`. Sổ tay buổi 2 trên xe: `docs/smartcity-f1-car-session-2.md` (chưa chạy). 62 kiểm thử giả lập qua.
+6. Đã làm ở máy không có xe (phần record/check) (10/12/2026, kiểm thử giả lập, **chưa chạy trên xe**): `record_run.py` có `--preset` (file `configs/smartcity_record_jetracer5.json`, chỉ chứa topic đã kiểm chứng) và `--expect-mb-per-s` (từ chối lượt có thời lượng nếu thẻ nhớ không chứa nổi, chừa 25%); `check_bag.py` đổi thông báo topic không có message; `.gitignore` thêm `*.bag`. Sổ tay buổi 2 trên xe: `docs/smartcity-f1-car-session-2.md` (chưa chạy). 62 kiểm thử giả lập qua.
+7. F1.3 (phát lại): xem bảng trên. Cần chạy lần đầu trên bag thật: có thể lộ lỗi về encoding ảnh (công cụ chỉ nhận `rgb8`, `bgr8`, `mono8`, và từ chối loại khác), bag nén lz4 hoặc kích thước lớn (chưa thử bag 4–5 GB).
 
 ### F2 — Dựng bản đồ sa bàn và ước lượng vị trí (chưa bắt đầu)
 
@@ -133,14 +134,17 @@ Mô hình xe đạp động học, đổi chiều dài/rộng/chiều dài cơ s
 | `benchmark/smartcity-f1/jetracer-5-20261210T093028Z/` | Log từ xe ngày 10/12: `topics.json`, `rostopic-list.log`, `sensor-check.log`, `camera-*.log`, `slam-*.log`, `*.meta.json`, `*.end.json`, `*.check.json`, `raw-bags.sha256`. File `.bag` không có trong repo |
 | `tools/probe_smartcity_topics.py` | Kiểm kê tên và kiểu topic. Chỉ đọc |
 | `tools/record_run.py` | Ghi một lượt (ROS 1). Từ chối nếu topic chưa có publisher, sẽ ghi đè, hay thiếu dung lượng. Không phát lệnh lái |
+| `tools/replay_bag.py` | Phát lại bag trên laptop thành một trang HTML (cần `requirements-smartcity-laptop.txt`, cài trong `.venv`). Chỉ đọc bag |
 | `tools/check_bag.py` | Báo cáo đo từ bag. Python 2.7 hoặc 3 (chưa thử trên 2.7 thật). Không có ngưỡng mặc định |
 | `runtime/decision_log.py` | Khung JSON-lines cho quyết định lái, chưa được gọi |
 | `docs/smartcity-f1-car-session.md` | Sổ tay buổi 1 trên xe (đã chạy) |
 | `docs/smartcity-f1-car-session-2.md` | Sổ tay buổi 2 trên xe (chưa chạy): sao lưu bag, odom/IMU, lượt 4 phút, lệnh lái, `camera_info` |
 | `configs/smartcity_record_jetracer5.json` | Preset topic đã kiểm chứng và tốc độ ghi đo được (18,6 MB/s) |
-| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | 62 kiểm thử giả lập, không cần ROS, **không phải kết quả trên xe** |
+| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | 80 kiểm thử giả lập (18 trong số đó cần `rosbags`, tự bỏ qua nếu thiếu), không cần ROS, **không phải kết quả trên xe** |
 
-Chạy kiểm thử mới: `python -m pytest tests/test_smartcity_topic_inventory.py tests/test_smartcity_record_run.py tests/test_smartcity_check_bag.py tests/test_decision_log.py -q`.
+Chạy kiểm thử mới (trong `.venv` để có `rosbags`): `.venv\Scripts\python.exe -m pytest tests/test_smartcity_topic_inventory.py tests/test_smartcity_record_run.py tests/test_smartcity_check_bag.py tests/test_decision_log.py tests/test_smartcity_replay_bag.py -q`.
+
+Xem một bag trên laptop: `.venv\Scripts\python.exe tools/replay_bag.py <bag> --out-dir <thư mục mới> --rate 2`, rồi mở `replay.html`.
 
 ## 9. Quy tắc làm việc đã thống nhất
 
@@ -150,4 +154,4 @@ Chạy kiểm thử mới: `python -m pytest tests/test_smartcity_topic_inventor
 - Không giả định ROS 1 hay 2 ngoài những gì đã đo (hiện đã đo: ROS 1 Melodic trên `jetracer-5`). Không đoán thông số từ tên sản phẩm.
 - Không tự chuyển sang bước sau khi bước hiện tại chưa chốt (F1.1 → F1.2 → ... → F2–F4).
 - Lệnh ROS chạy trên Jetson, không chạy trên laptop. Không commit nếu người dùng chưa yêu cầu.
-- Công cụ phải tương thích Python 3.6 (xe), `check_bag.py` còn phải tương thích Python 2.7.
+- Công cụ chạy trên xe phải tương thích Python 3.6 (`record_run.py`, `probe_smartcity_topics.py`) và `check_bag.py` còn phải tương thích Python 2.7. Công cụ chạy trên laptop (`replay_bag.py`) dùng Python 3.12 của `.venv`.
