@@ -1,0 +1,137 @@
+{
+  "bag_duration_s": 19.940074682235718,
+  "bag_topics": {
+    "/csi_cam_0/image_raw": {
+      "count": 400,
+      "type": "sensor_msgs/Image"
+    },
+    "/odom": {
+      "count": 471,
+      "type": "nav_msgs/Odometry"
+    },
+    "/scan": {
+      "count": 160,
+      "type": "sensor_msgs/LaserScan"
+    },
+    "/tf": {
+      "count": 2825,
+      "type": "tf2_msgs/TFMessage"
+    }
+  },
+  "common_window_s": 19.77437973022461,
+  "failures": [],
+  "thresholds_supplied": false,
+  "topics": [
+    {
+      "count": 160,
+      "coverage": 0.991690354492066,
+      "first_s": 0.1502540111541748,
+      "header": {
+        "frame_ids": [
+          "laser_frame"
+        ],
+        "non_monotonic_stamps": 0,
+        "recorded_minus_stamp_s": {
+          "max": 0.1391921043395996,
+          "median": 0.12338650226593018,
+          "min": 0.11951923370361328
+        },
+        "zero_stamps": 0
+      },
+      "largest_gaps": [
+        {
+          "at_s": 2.26466703414917,
+          "gap_s": 0.13709640502929688
+        },
+        {
+          "at_s": 7.114966630935669,
+          "gap_s": 0.1358203887939453
+        },
+        {
+          "at_s": 4.2525153160095215,
+          "gap_s": 0.13528990745544434
+        }
+      ],
+      "last_s": 19.924633741378784,
+      "max_gap_s": 0.13709640502929688,
+      "mean_rate_hz": 8.040707327824435,
+      "span_s": 19.77437973022461,
+      "topic": "/scan",
+      "type": "sensor_msgs/LaserScan"
+    },
+    {
+      "count": 471,
+      "coverage": 0.9995151296886395,
+      "first_s": 0.007253170013427734,
+      "header": {
+        "frame_ids": [
+          "/odom"
+        ],
+        "non_monotonic_stamps": 0,
+        "recorded_minus_stamp_s": {
+          "max": 0.07188057899475098,
+          "median": 0.035546064376831055,
+          "min": 0.003459453582763672
+        },
+        "zero_stamps": 0
+      },
+      "largest_gaps": [
+        {
+          "at_s": 7.006922006607056,
+          "gap_s": 0.07114505767822266
+        },
+        {
+          "at_s": 4.641618251800537,
+          "gap_s": 0.07090878486633301
+        },
+        {
+          "at_s": 8.206961154937744,
+          "gap_s": 0.06869888305664062
+        }
+      ],
+      "last_s": 19.93765950202942,
+      "max_gap_s": 0.07114505767822266,
+      "mean_rate_hz": 23.582058096075894,
+      "span_s": 19.93040633201599,
+      "topic": "/odom",
+      "type": "nav_msgs/Odometry"
+    },
+    {
+      "count": 400,
+      "coverage": 0.9996696468279597,
+      "first_s": 0.0,
+      "header": {
+        "frame_ids": [
+          "/csi_cam_0_link"
+        ],
+        "non_monotonic_stamps": 0,
+        "recorded_minus_stamp_s": {
+          "max": 0.01779651641845703,
+          "median": 0.0045958757400512695,
+          "min": 0.0033082962036132812
+        },
+        "zero_stamps": 0
+      },
+      "largest_gaps": [
+        {
+          "at_s": 10.431966304779053,
+          "gap_s": 0.08238387107849121
+        },
+        {
+          "at_s": 4.933621644973755,
+          "gap_s": 0.06804203987121582
+        },
+        {
+          "at_s": 17.732476949691772,
+          "gap_s": 0.06767797470092773
+        }
+      ],
+      "last_s": 19.93348741531372,
+      "max_gap_s": 0.08238387107849121,
+      "mean_rate_hz": 20.016567682656063,
+      "span_s": 19.93348741531372,
+      "topic": "/csi_cam_0/image_raw",
+      "type": "sensor_msgs/Image"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+master has started, initiating launch
+... logging to /home/jetson/.ros/log/4aef7e1a-f47c-11f1-a36d-dc4a9ee0cf74/roslaunch-jetracer-5-18766.log
+Checking log directory for disk usage. This may take a while.
+Press Ctrl-C to interrupt
+Done checking log file disk usage. Usage is <1GB.
+]2;/home/jetson/catkin_ws/src/jetracer_ros/launch/csi_camera.launch
+[1mstarted roslaunch server http://127.0.0.1:34315/[0m
+
+SUMMARY
+========
+
+PARAMETERS
+ * /csi_cam_0/camera_id: 0
+ * /csi_cam_0/camera_info_url: file:///home/jets...
+ * /csi_cam_0/camera_name: csi_cam_0
+ * /csi_cam_0/frame_id: /csi_cam_0_link
+ * /csi_cam_0/gscam_config: nvarguscamerasrc ...
+ * /csi_cam_0/image_height: 480
+ * /csi_cam_0/image_width: 640
+ * /csi_cam_0/sync_sink: False
+ * /csi_cam_0/target_fps: 20
+ * /rosdistro: melodic
+ * /rosversion: 1.14.13
+
+NODES
+  /
+    csi_cam_0 (gscam/gscam)
+
+[1mROS_MASTER_URI=http://127.0.0.1:11311[0m
+]2;/home/jetson/catkin_ws/src/jetracer_ros/launch/csi_camera.launch http://127.0.0.1:11311
+[1mprocess[csi_cam_0-1]: started with pid [18817][0m

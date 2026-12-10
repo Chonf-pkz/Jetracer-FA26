@@ -1,0 +1,65 @@
+Type: sensor_msgs/LaserScan
+
+Publishers:
+ * /rplidarNode (http://127.0.0.1:39059/)
+
+Subscribers:
+ * /slam_gmapping (http://127.0.0.1:40949/)
+
+
+subscribed to [/scan]
+average rate: 8.031
+	min: 0.122s max: 0.135s std dev: 0.00441s window: 8
+average rate: 8.036
+	min: 0.119s max: 0.135s std dev: 0.00451s window: 16
+average rate: 8.038
+	min: 0.119s max: 0.139s std dev: 0.00490s window: 24
+average rate: 8.039
+	min: 0.119s max: 0.139s std dev: 0.00464s window: 32
+average rate: 8.040
+	min: 0.119s max: 0.139s std dev: 0.00453s window: 40
+average rate: 8.023
+	min: 0.119s max: 0.139s std dev: 0.00471s window: 48
+average rate: 8.026
+	min: 0.119s max: 0.139s std dev: 0.00461s window: 56
+average rate: 8.028
+	min: 0.119s max: 0.139s std dev: 0.00455s window: 64
+average rate: 8.034
+	min: 0.119s max: 0.139s std dev: 0.00443s window: 68
+seq: 714
+stamp:
+  secs: 1796895105
+  nsecs: 373454525
+frame_id: "laser_frame"
+---
+Type: nav_msgs/Odometry
+
+Publishers:
+ * /odom_ekf_node (http://127.0.0.1:36643/)
+
+Subscribers: None
+
+
+ERROR: Unknown topic /csi_cam_0/image_raw
+WARNING: topic [/csi_cam_0/image_raw] does not appear to be published yet
+Traceback (most recent call last):
+  File "/opt/ros/melodic/bin/rostopic", line 35, in <module>
+    rostopic.rostopicmain()
+  File "/opt/ros/melodic/lib/python2.7/dist-packages/rostopic/__init__.py", line 2132, in rostopicmain
+    _rostopic_cmd_hz(argv)
+  File "/opt/ros/melodic/lib/python2.7/dist-packages/rostopic/__init__.py", line 1524, in _rostopic_cmd_hz
+    use_wtime=options.use_wtime, tcp_nodelay=options.tcp_nodelay)
+  File "/opt/ros/melodic/lib/python2.7/dist-packages/rostopic/__init__.py", line 315, in _rostopic_hz
+    rospy.Subscriber(real_topic, rospy.AnyMsg, rt.callback_hz, callback_args=topic, tcp_nodelay=tcp_nodelay)
+  File "/opt/ros/melodic/lib/python2.7/dist-packages/rospy/topics.py", line 563, in __init__
+    super(Subscriber, self).__init__(name, data_class, Registration.SUB)
+  File "/opt/ros/melodic/lib/python2.7/dist-packages/rospy/topics.py", line 131, in __init__
+    raise ValueError("topic name is not a non-empty string")
+ValueError: topic name is not a non-empty string
+WARNING: topic [/csi_cam_0/image_raw] does not appear to be published yet
+Type: geometry_msgs/Twist
+
+Publishers: None
+
+Subscribers:
+ * /jetracer (http://127.0.0.1:45817/)
