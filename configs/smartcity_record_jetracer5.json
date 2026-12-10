@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "description": "Topics seen publishing on jetracer-5 on 2026-12-10 with csi_camera.launch and slam.launch running. /cmd_vel is idle until something drives the car.",
+  "topics": [
+    "/scan",
+    "/tf",
+    "/odom",
+    "/csi_cam_0/image_raw",
+    "/cmd_vel"
+  ],
+  "allow_idle": [
+    "/cmd_vel"
+  ],
+  "expected_mb_per_s": 18.6,
+  "provenance": "Rate measured from two bags of exactly these topics: 370704484 bytes in 19.94 s and 556039252 bytes in 29.95 s (benchmark/smartcity-f1/jetracer-5-20261210T093028Z). Raw 640x480 images dominate it. Valid only for this topic set and camera settings; other cars or settings may differ. Not yet tested on runs longer than 30 s."
+}

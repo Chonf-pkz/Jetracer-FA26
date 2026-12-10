@@ -7,7 +7,7 @@ import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from tools.record_run import RecordError, build_command, main, parse_topic_info, preflight
+from tools.record_run import RecordError, build_command, load_preset, main, parse_topic_info, preflight
 
 INFO_OK = (
     "Type: sensor_msgs/LaserScan\n\nPublishers: \n * /rplidarNode (http://car:1/)\n\n"
@@ -189,6 +189,99 @@ class RecordRunTests(unittest.TestCase):
 
     def test_only_read_only_commands_before_recording(self):
         self.run_main(["--topic", "/scan", "--dry-run"], run=fake_run())
+
+    def write_preset(self, **overrides):
+        document = {"topics": ["/scan", "/cmd_vel"], "allow_idle": ["/cmd_vel"], "expected_mb_per_s": 18.6}
+        document.update(overrides)
+        self._preset_count = getattr(self, "_preset_count", 0) + 1
+        path = os.path.join(self._directory.name, "preset{}.json".format(self._preset_count))
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump(document, stream)
+        return path
+
+    def idle_run(self):
+        return fake_run({"/cmd_vel": INFO_NO_PUBLISHER})
+
+    def test_preset_supplies_topics_idle_and_rate(self):
+        code, out, _ = self.run_main(["--preset", self.write_preset(), "--dry-run"], run=self.idle_run())
+        self.assertEqual(code, 0)
+        self.assertIn("/scan", out)
+        self.assertIn("none (idle allowed)", out)
+        self.assertIn("free space lasts about", out)
+
+    def test_extra_topics_are_added_and_warn_that_the_rate_may_not_apply(self):
+        code, out, _ = self.run_main(["--preset", self.write_preset(), "--topic", "/imu", "--dry-run"],
+                                     run=self.idle_run())
+        self.assertEqual(code, 0)
+        self.assertIn("/imu", out)
+        self.assertIn("measured for the preset topics only", out)
+
+    def test_bad_presets_are_refused(self):
+        directory = self._directory.name
+        broken = os.path.join(directory, "broken.json")
+        with open(broken, "w") as stream:
+            stream.write("{not json")
+        for path, text in (
+            (os.path.join(directory, "missing.json"), "Cannot read preset"),
+            (broken, "Cannot read preset"),
+            (self.write_preset(surprise=1), "unknown keys"),
+            (self.write_preset(topics=[]), "topics is empty"),
+            (self.write_preset(topics="/scan"), "list of topic names"),
+            (self.write_preset(expected_mb_per_s=-1), "positive number"),
+            (self.write_preset(expected_mb_per_s=True), "positive number"),
+        ):
+            code, _, err = self.run_main(["--preset", path], popen=lambda c: self.fail("must not record"))
+            self.assertEqual(code, 1, path)
+            self.assertIn(text, err)
+
+    def test_timed_run_is_refused_when_free_space_cannot_hold_the_estimate(self):
+        free = lambda gb: (lambda path: types.SimpleNamespace(free=int(gb * 1024 ** 3)))
+        argv = ["--topic", "/scan", "--expect-mb-per-s", "18.6", "--duration", "300", "--dry-run"]
+        code, _, err = self.run_main(argv, disk_usage=free(5))
+        self.assertEqual(code, 1)
+        self.assertIn("needs about", err)
+        code, _, _ = self.run_main(argv, disk_usage=free(20))
+        self.assertEqual(code, 0)
+
+    def test_untimed_run_only_prints_how_long_the_space_lasts(self):
+        free = lambda path: types.SimpleNamespace(free=int(10 * 1024 ** 3))
+        code, out, _ = self.run_main(["--topic", "/scan", "--expect-mb-per-s", "20", "--dry-run"], disk_usage=free)
+        self.assertEqual(code, 0)
+        self.assertIn("lasts about 8.9 min", out)
+
+    def test_command_line_rate_overrides_the_preset(self):
+        free = lambda path: types.SimpleNamespace(free=int(5 * 1024 ** 3))
+        argv = ["--preset", self.write_preset(), "--duration", "300", "--dry-run"]
+        code, _, _ = self.run_main(argv + ["--expect-mb-per-s", "1"], run=self.idle_run(), disk_usage=free)
+        self.assertEqual(code, 0)
+        code, _, _ = self.run_main(argv, run=self.idle_run(), disk_usage=free)
+        self.assertEqual(code, 1)
+
+    def test_invalid_expected_rate_is_refused(self):
+        for value in ("0", "-3", "nan", "inf"):
+            code, _, err = self.run_main(["--topic", "/scan", "--expect-mb-per-s", value])
+            self.assertEqual(code, 1, value)
+            self.assertIn("positive number", err)
+
+    def test_meta_records_preset_and_space_projection(self):
+        preset = self.write_preset()
+        code, _, _ = self.run_main(["--preset", preset, "--duration", "20"], run=self.idle_run(),
+                                   popen=lambda c: FakeProcess(c))
+        self.assertEqual(code, 0)
+        meta_name = [n for n in os.listdir(self.out) if n.endswith(".meta.json")][0]
+        with open(os.path.join(self.out, meta_name), encoding="utf-8") as stream:
+            meta = json.load(stream)
+        self.assertEqual(meta["preset"], preset)
+        self.assertEqual(meta["space_projection"]["expected_mb_per_s"], 18.6)
+        self.assertIn("needed_with_margin_bytes", meta["space_projection"])
+
+    def test_shipped_preset_matches_what_was_verified_on_the_car(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "configs", "smartcity_record_jetracer5.json")
+        preset = load_preset(path)
+        self.assertEqual(preset["topics"], ["/scan", "/tf", "/odom", "/csi_cam_0/image_raw", "/cmd_vel"])
+        self.assertEqual(preset["allow_idle"], ["/cmd_vel"])
+        self.assertAlmostEqual(preset["expected_mb_per_s"], 18.6)
 
     def test_build_command_without_options(self):
         self.assertEqual(build_command("a.bag", ["/x"]), ["rosbag", "record", "-O", "a.bag", "/x"])

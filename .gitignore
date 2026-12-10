@@ -16,3 +16,5 @@ annotations/proposals/
 reports_rerun/
 notes/
 *.tar
+*.bag
+*.bag.active

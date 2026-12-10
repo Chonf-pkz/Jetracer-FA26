@@ -12,6 +12,7 @@ from __future__ import print_function
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import shutil
@@ -27,8 +28,37 @@ LIMITATIONS = (
 )
 
 
+PRESET_KEYS = {"schema_version", "description", "topics", "allow_idle", "expected_mb_per_s", "provenance"}
+SPACE_MARGIN = 1.25  # keep 25% above the estimated size before accepting a timed run
+
+
 class RecordError(Exception):
     pass
+
+
+def load_preset(path):
+    """Read a preset of verified topics; unknown keys and bad values are errors."""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            document = json.load(stream)
+    except (OSError, ValueError) as exc:
+        raise RecordError("Cannot read preset {}: {}".format(path, exc))
+    if not isinstance(document, dict):
+        raise RecordError("Preset {} must be a JSON object".format(path))
+    unknown = sorted(set(document) - PRESET_KEYS)
+    if unknown:
+        raise RecordError("Preset {} has unknown keys: {}".format(path, ", ".join(unknown)))
+    topics, idle = document.get("topics"), document.get("allow_idle", [])
+    for key, value in (("topics", topics), ("allow_idle", idle)):
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise RecordError("Preset {}: {} must be a list of topic names".format(path, key))
+    if not topics:
+        raise RecordError("Preset {}: topics is empty".format(path))
+    rate = document.get("expected_mb_per_s")
+    if rate is not None and (isinstance(rate, bool) or not isinstance(rate, (int, float))
+                             or not math.isfinite(rate) or rate <= 0):
+        raise RecordError("Preset {}: expected_mb_per_s must be a positive number".format(path))
+    return {"topics": topics, "allow_idle": idle, "expected_mb_per_s": rate}
 
 
 def _run(argv, timeout=20):
@@ -122,6 +152,11 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--topic", action="append", default=[], metavar="/NAME",
                         help="topic to record; repeat for each topic (no defaults are guessed)")
+    parser.add_argument("--preset", metavar="FILE",
+                        help="JSON with verified topics (see configs/); --topic values are added to it")
+    parser.add_argument("--expect-mb-per-s", type=float, metavar="N",
+                        help="expected bag growth in MB/s (decimal); a timed run is refused if "
+                             "the free space cannot hold it with a 25%% margin")
     parser.add_argument("--allow-idle", action="append", default=[], metavar="/NAME",
                         help="a --topic that may have no publisher yet (for example a command topic)")
     parser.add_argument("--label", default="run", help="letters, digits, _ and - (max 40)")
@@ -150,6 +185,16 @@ def main(argv=None, which=None, run=None, popen=None, now=None, disk_usage=None)
 
 
 def _record(args, which, run, popen, now, disk_usage):
+    rate = args.expect_mb_per_s
+    extra_topics = list(args.topic)
+    if args.preset:
+        preset = load_preset(args.preset)
+        args.topic = preset["topics"] + args.topic
+        args.allow_idle = preset["allow_idle"] + args.allow_idle
+        if rate is None:
+            rate = preset["expected_mb_per_s"]
+    if rate is not None and (not math.isfinite(rate) or rate <= 0):
+        raise RecordError("--expect-mb-per-s must be a positive number")
     if not args.topic:
         raise RecordError("Give at least one --topic; none are assumed")
     if len(set(args.topic)) != len(args.topic):
@@ -176,9 +221,22 @@ def _record(args, which, run, popen, now, disk_usage):
     for candidate in (bag_path, bag_path + ".active", bag_path + ".meta.json"):
         if os.path.exists(candidate):
             raise RecordError("Refusing to overwrite {}".format(candidate))
-    free_gb = disk_usage(_existing_parent(args.output_dir)).free / float(1024 ** 3)
+    free_bytes = disk_usage(_existing_parent(args.output_dir)).free
+    free_gb = free_bytes / float(1024 ** 3)
     if free_gb < args.min_free_gb:
         raise RecordError("Only {:.2f} GB free (guard {:.2f} GB)".format(free_gb, args.min_free_gb))
+    projection = None
+    if rate is not None:
+        bytes_per_s = rate * 1e6
+        projection = {"expected_mb_per_s": rate, "free_space_lasts_s": free_bytes / bytes_per_s}
+        if args.duration is not None:
+            needed = bytes_per_s * args.duration * SPACE_MARGIN
+            projection["needed_with_margin_bytes"] = int(needed)
+            if free_bytes < needed:
+                raise RecordError(
+                    "A {}s run at the expected {} MB/s needs about {:.2f} GB with a {:.0%} margin, "
+                    "but only {:.2f} GB is free".format(
+                        args.duration, rate, needed / float(1024 ** 3), SPACE_MARGIN - 1, free_gb))
 
     command = build_command(bag_path, args.topic, args.duration, args.lz4)
     print("Topics:")
@@ -187,6 +245,11 @@ def _record(args, which, run, popen, now, disk_usage):
             record["name"], record["type"],
             ", ".join(record["publishers"]) or "none (idle allowed)"))
     print("Free space: {:.2f} GB".format(free_gb))
+    if projection:
+        print("At the expected {} MB/s the free space lasts about {:.1f} min (an estimate, not a guarantee)".format(
+            rate, projection["free_space_lasts_s"] / 60.0))
+        if args.preset and extra_topics:
+            print("Warning: the rate was measured for the preset topics only; extra topics change it")
     print("Command: {}".format(" ".join(command)))
     if args.dry_run:
         print("DRY RUN: nothing recorded, no file created")
@@ -201,6 +264,8 @@ def _record(args, which, run, popen, now, disk_usage):
         "bag": bag_path,
         "command": command,
         "topics": records,
+        "preset": args.preset,
+        "space_projection": projection,
         "host": socket.gethostname(),
         "environment": {key: os.environ.get(key) for key in ("ROS_DISTRO", "ROS_VERSION")},
         "limitations": LIMITATIONS,

@@ -102,7 +102,8 @@ class CheckBagTests(unittest.TestCase):
 
     def test_missing_topic_is_a_failure(self):
         report = check(FakeBag({"/scan": scan_topic([100.0, 101.0])}), ["/scan", "/image"])
-        self.assertIn("/image: not in bag", report["failures"])
+        self.assertTrue(any(f.startswith("/image: no messages in bag") and "never published" in f
+                            for f in report["failures"]))
         self.assertIn("MISSING or EMPTY", format_report(report))
 
     def test_empty_topic_is_a_failure(self):

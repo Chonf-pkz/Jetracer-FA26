@@ -112,7 +112,8 @@ def check(bag, topics, min_rate=None, max_gap=None):
     for topic in topics:
         if topic not in present:
             report["topics"].append({"topic": topic, "count": 0, "header": None, "missing": True})
-            report["failures"].append("{}: not in bag".format(topic))
+            report["failures"].append(
+                "{}: no messages in bag (it never published during the run, or it was not recorded)".format(topic))
             continue
         item = analyze_topic(bag, topic, start)
         report["topics"].append(item)

@@ -94,7 +94,7 @@ Các việc chưa xong của F1 (cần xe trừ khi ghi chú khác):
 3. Chưa có `camera_info`, chưa ghi `/tf_static`; nguồn `/imu`, `/odom_raw` chưa rõ.
 4. Hai bag chưa được sao lưu về laptop (rủi ro BTC khôi phục xe).
 5. Khối ra quyết định (8.6e ii) và định dạng log chính thức chưa có (cần Technical Guideline).
-6. Việc không cần xe đã đề xuất nhưng **chưa làm**: cập nhật `record_run.py` (file cấu hình topic đã kiểm chứng, kiểm tra dung lượng theo thời lượng dự định, sửa thông báo `not in bag` của `check_bag.py`) và viết sổ tay phiên 2 trên xe.
+6. Đã làm ở máy không có xe (10/12/2026, kiểm thử giả lập, **chưa chạy trên xe**): `record_run.py` có `--preset` (file `configs/smartcity_record_jetracer5.json`, chỉ chứa topic đã kiểm chứng) và `--expect-mb-per-s` (từ chối lượt có thời lượng nếu thẻ nhớ không chứa nổi, chừa 25%); `check_bag.py` đổi thông báo topic không có message; `.gitignore` thêm `*.bag`. Sổ tay buổi 2 trên xe: `docs/smartcity-f1-car-session-2.md` (chưa chạy). 62 kiểm thử giả lập qua.
 
 ### F2 — Dựng bản đồ sa bàn và ước lượng vị trí (chưa bắt đầu)
 
@@ -136,7 +136,9 @@ Mô hình xe đạp động học, đổi chiều dài/rộng/chiều dài cơ s
 | `tools/check_bag.py` | Báo cáo đo từ bag. Python 2.7 hoặc 3 (chưa thử trên 2.7 thật). Không có ngưỡng mặc định |
 | `runtime/decision_log.py` | Khung JSON-lines cho quyết định lái, chưa được gọi |
 | `docs/smartcity-f1-car-session.md` | Sổ tay buổi 1 trên xe (đã chạy) |
-| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | 53 kiểm thử giả lập, không cần ROS, **không phải kết quả trên xe** |
+| `docs/smartcity-f1-car-session-2.md` | Sổ tay buổi 2 trên xe (chưa chạy): sao lưu bag, odom/IMU, lượt 4 phút, lệnh lái, `camera_info` |
+| `configs/smartcity_record_jetracer5.json` | Preset topic đã kiểm chứng và tốc độ ghi đo được (18,6 MB/s) |
+| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | 62 kiểm thử giả lập, không cần ROS, **không phải kết quả trên xe** |
 
 Chạy kiểm thử mới: `python -m pytest tests/test_smartcity_topic_inventory.py tests/test_smartcity_record_run.py tests/test_smartcity_check_bag.py tests/test_decision_log.py -q`.
 
