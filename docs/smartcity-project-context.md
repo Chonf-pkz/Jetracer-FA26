@@ -86,7 +86,7 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 | F1.1 Kiểm kê nguồn dữ liệu | **Xong về cơ bản** (mục 3). Công cụ: `tools/probe_smartcity_topics.py` |
 | F1.2 Ghi một lượt chạy | **Xong, đã xác minh trên xe (13/12).** Lượt 240 s (xe đứng yên): camera 20,00 Hz, LiDAR 8,06 Hz, không đứt quãng, 4,45 GB. Lượt `drive2` 45 s (bánh kê hổng): camera + LiDAR + `/cmd_vel` (91 message) + motor trong cùng một bag |
 | F1.3 Phát lại trên laptop | **Xong, chạy trên bag thật.** `tools/replay_bag.py`. Đã sửa lỗi chỉ đọc một publisher của mỗi topic (làm mất 90/91 lệnh lái của `drive2`), có test hồi quy |
-| Log quyết định | Chỉ có khung `runtime/decision_log.py`, chưa có nơi nào gọi vì pipeline Smart City chưa có |
+| Log quyết định | `runtime/decision_log.py` mới được gọi khi chạy logic né offline trên bag; chưa có node chạy trên xe |
 
 Các việc chưa xong của F1:
 1. Khối ra quyết định (8.6e ii) và log quyết định: chờ pipeline Smart City.
@@ -139,6 +139,16 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 - `/motor/lvel|rvel` dao động quanh giá trị đặt: nhiều khả năng là phản hồi đo được (encoder), chưa kiểm chứng.
 - **Odom:** `/odom_raw` và `/odom` đổi theo bánh dù xe đứng yên (kê hổng), tức odom lấy từ bánh. x, y bằng 0 ở buổi 1 là vì xe chưa từng chạy. Yaw của `/odom` theo IMU và không đổi (đúng); yaw của `/odom_raw` đổi theo lệnh lái. `twist` của `/odom` luôn bằng 0, dùng `/odom_raw` nếu cần vận tốc. `/odom_raw` báo 0,10 m/s khi đặt 0,15; chưa đo trên sàn để biết số nào đúng.
 - `rostopic pub` chạy ở cửa sổ khác dễ lệch khỏi khoảng ghi; hãy đợi `rosbag` subscribe `/cmd_vel` rồi mới phát.
+
+### Bài 2: logic né vật cản (bắt đầu 13/12, mới chạy trên laptop, **chưa chạy trên xe**)
+
+- `runtime/obstacle_avoidance.py` (chỉ thư viện chuẩn, không ROS, không phát lệnh): trạng thái `forward` / `slow` / `avoid_left` / `avoid_right` / `stop`; ba hành lang trái, giữa, phải; lọc cụm nhiễu; giữ bên đã chọn; dừng khi scan cũ hoặc ít điểm hợp lệ. Có `allowed_sides` để phần bám làn cấm một bên.
+- `configs/smartcity_avoidance.json`: **`car_half_width_m` và `car_front_m` chưa đo**, ngưỡng và tốc độ là giá trị ban đầu.
+- `tools/run_avoidance_on_bag.py`: chạy logic trên bag, ghi log quyết định (dùng `runtime/decision_log.py`) theo mốc thời gian của bag. Đây là chạy offline, xe không lái theo các quyết định này.
+- **Hướng LiDAR:** `/tf` của xe khai `laser_frame` quay 180° so với `base_footprint` (góc 0° hướng ra sau). Hai quan sát trong bag khớp với điều này (bàn tay bên phải, vật chắn trước mũi); chưa thử bằng vật đặt có chủ đích. `replay_bag.py` vẫn vẽ theo khung LiDAR, tức ngược với thân xe.
+- Trên các bag hiện có, logic ra `stop` 100% vì xe để trên bàn có vật sát mũi. **Chưa có dữ liệu nào ở chỗ trống để đánh giá việc né.**
+- Giới hạn: không thấy vạch làn và vật thấp hơn mặt quét, không tự về làn sau khi né, "không có phản hồi" được coi là trống.
+- Chưa có node ROS. `python3` import `rospy` đang crash; `decision_log.py` chỉ chạy Python 3, nên nếu node phải chạy Python 2 thì cần sửa.
 
 ## 7. Câu hỏi mở
 
