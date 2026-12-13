@@ -1,0 +1,86 @@
+{
+  "bag": "runs/long4min_20261213T024014Z.bag",
+  "command": [
+    "rosbag",
+    "record",
+    "-O",
+    "runs/long4min_20261213T024014Z.bag",
+    "--duration=240",
+    "/scan",
+    "/tf",
+    "/odom",
+    "/csi_cam_0/image_raw",
+    "/cmd_vel"
+  ],
+  "environment": {
+    "ROS_DISTRO": "melodic",
+    "ROS_VERSION": "1"
+  },
+  "host": "jetracer-5",
+  "label": "long4min",
+  "limitations": "Raw recording only. It does not show that sensor data entered the decision pipeline, and the BTC Technical Guideline defines the accepted log format.",
+  "preset": "smartcity_record_jetracer5.json",
+  "schema_version": 1,
+  "space_projection": {
+    "expected_mb_per_s": 18.6,
+    "free_space_lasts_s": 4999.79935655914,
+    "needed_with_margin_bytes": 5580000000
+  },
+  "started_utc": "2026-12-13T02:40:14.177062Z",
+  "topics": [
+    {
+      "idle_allowed": false,
+      "name": "/scan",
+      "publishers": [
+        "/rplidarNode"
+      ],
+      "subscribers": [
+        "/slam_gmapping"
+      ],
+      "type": "sensor_msgs/LaserScan"
+    },
+    {
+      "idle_allowed": false,
+      "name": "/tf",
+      "publishers": [
+        "/base_footprint_to_imu",
+        "/base_footprint_to_laser",
+        "/robot_pose_ekf",
+        "/slam_gmapping",
+        "/jetracer"
+      ],
+      "subscribers": [
+        "/robot_pose_ekf",
+        "/slam_gmapping"
+      ],
+      "type": "tf2_msgs/TFMessage"
+    },
+    {
+      "idle_allowed": false,
+      "name": "/odom",
+      "publishers": [
+        "/odom_ekf_node"
+      ],
+      "subscribers": [],
+      "type": "nav_msgs/Odometry"
+    },
+    {
+      "idle_allowed": false,
+      "name": "/csi_cam_0/image_raw",
+      "publishers": [
+        "/csi_cam_0"
+      ],
+      "subscribers": [],
+      "type": "sensor_msgs/Image"
+    },
+    {
+      "idle_allowed": true,
+      "name": "/cmd_vel",
+      "publishers": [],
+      "subscribers": [
+        "/jetracer"
+      ],
+      "type": "geometry_msgs/Twist"
+    }
+  ]
+}

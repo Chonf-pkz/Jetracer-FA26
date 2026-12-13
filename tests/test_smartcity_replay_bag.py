@@ -165,6 +165,22 @@ class ReplayBagTests(unittest.TestCase):
         self.assertEqual(data["meta"]["stats"][CMD]["count"], 0)
         self.assertIn("0 message", html)
 
+    def test_messages_from_every_publisher_of_a_topic_are_kept(self):
+        # Real bags hold one connection per publisher, e.g. one per `rostopic pub` call.
+        with Writer(Path(self.bag)) as writer:
+            camera = writer.add_connection(CAM, "sensor_msgs/msg/Image", typestore=TS)
+            writer.write(camera, 5 * SEC, TS.serialize_ros1(image(1), "sensor_msgs/msg/Image"))
+            for n, speed in enumerate((0.1, 0.2, 0.0)):
+                connection = writer.add_connection(CMD, "geometry_msgs/msg/Twist", typestore=TS,
+                                                   callerid="/rostopic_{}".format(n))
+                writer.write(connection, (6 + n) * SEC,
+                             TS.serialize_ros1(twist(speed, 0.0), "geometry_msgs/msg/Twist"))
+        code, _, err = self.run_main([self.bag, "--out-dir", self.out])
+        self.assertEqual(code, 0, err)
+        data, _ = self.load_replay()
+        self.assertEqual([row[1] for row in data["cmd"]], [0.1, 0.2, 0.0])
+        self.assertEqual(data["meta"]["stats"][CMD]["count"], 3)
+
     def test_absent_roles_are_reported_as_none(self):
         items = [i for i in self.standard_items() if i[0] in (CAM, LIDAR)]
         make_bag(self.bag, items)

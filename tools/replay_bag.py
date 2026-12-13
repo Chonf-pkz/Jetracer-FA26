@@ -112,7 +112,10 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
     with AnyReader([Path(bag_path)]) as reader:
         if reader.message_count == 0:
             raise ReplayError("The bag has no messages")
-        by_topic = {c.topic: c for c in reader.connections}
+        # A topic has one connection per publisher (each `rostopic pub` adds one); keep them all.
+        by_topic = {}
+        for connection in reader.connections:
+            by_topic.setdefault(connection.topic, []).append(connection)
         picked = pick_topics(reader.connections, chosen_topics)
         roles = {topic: role for role, topic in picked.items() if topic}
         start_ns, end_ns = reader.start_time, reader.end_time
@@ -153,7 +156,7 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
                     age.append(int(round((moment - stamp) / 1e6)))
                 next_sample += 1
 
-        wanted = [by_topic[topic] for topic in roles]
+        wanted = [c for topic in roles for c in by_topic[topic]]
         for connection, stamp, raw in reader.messages(connections=wanted):
             emit_samples(stamp - 1)
             role = roles[connection.topic]
@@ -175,14 +178,14 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
         for topic, stamps in timeline.items():
             gaps = [b - a for a, b in zip(stamps, stamps[1:])]
             stats[topic] = {
-                "role": roles[topic], "type": _short_type(by_topic[topic].msgtype), "count": len(stamps),
+                "role": roles[topic], "type": _short_type(by_topic[topic][0].msgtype), "count": len(stamps),
                 "rate_hz": round((len(stamps) - 1) / (stamps[-1] - stamps[0]), 2)
                 if len(stamps) > 1 and stamps[-1] > stamps[0] else None,
                 "max_gap_s": round(max(gaps), 3) if gaps else None}
         scan_meta = None
         if picked["scan"] and scans:
             message = next(reader.deserialize(raw, c.msgtype)
-                           for c, _, raw in reader.messages(connections=[by_topic[picked["scan"]]]))
+                           for c, _, raw in reader.messages(connections=by_topic[picked["scan"]]))
             scan_meta = {"frame_id": message.header.frame_id, "range_max_m": round(float(message.range_max), 2)}
         return {
             "meta": {

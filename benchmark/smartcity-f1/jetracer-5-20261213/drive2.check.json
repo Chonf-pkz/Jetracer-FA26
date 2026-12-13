@@ -1,0 +1,206 @@
+{
+  "bag_duration_s": 44.98255395889282, 
+  "bag_topics": {
+    "/cmd_vel": {
+      "count": 91, 
+      "type": "geometry_msgs/Twist"
+    }, 
+    "/csi_cam_0/image_raw": {
+      "count": 901, 
+      "type": "sensor_msgs/Image"
+    }, 
+    "/imu": {
+      "count": 2251, 
+      "type": "sensor_msgs/Imu"
+    }, 
+    "/motor/lset": {
+      "count": 2251, 
+      "type": "std_msgs/Int32"
+    }, 
+    "/motor/lvel": {
+      "count": 2245, 
+      "type": "std_msgs/Int32"
+    }, 
+    "/motor/rset": {
+      "count": 2245, 
+      "type": "std_msgs/Int32"
+    }, 
+    "/motor/rvel": {
+      "count": 2245, 
+      "type": "std_msgs/Int32"
+    }, 
+    "/odom": {
+      "count": 1057, 
+      "type": "nav_msgs/Odometry"
+    }, 
+    "/odom_raw": {
+      "count": 2240, 
+      "type": "nav_msgs/Odometry"
+    }, 
+    "/scan": {
+      "count": 364, 
+      "type": "sensor_msgs/LaserScan"
+    }, 
+    "/tf": {
+      "count": 6379, 
+      "type": "tf2_msgs/TFMessage"
+    }
+  }, 
+  "common_window_s": 22.30238938331604, 
+  "failures": [], 
+  "thresholds_supplied": false, 
+  "topics": [
+    {
+      "count": 364, 
+      "coverage": 0.9950727486785879, 
+      "first_s": 0.22164034843444824, 
+      "header": {
+        "frame_ids": [
+          "laser_frame"
+        ], 
+        "non_monotonic_stamps": 0, 
+        "recorded_minus_stamp_s": {
+          "max": 0.13994145393371582, 
+          "median": 0.12339162826538086, 
+          "min": 0.11504364013671875
+        }, 
+        "zero_stamps": 0
+      }, 
+      "largest_gaps": [
+        {
+          "at_s": 15.394923448562622, 
+          "gap_s": 0.13942980766296387
+        }, 
+        {
+          "at_s": 0.70562744140625, 
+          "gap_s": 0.13637304306030273
+        }, 
+        {
+          "at_s": 43.00528955459595, 
+          "gap_s": 0.13634443283081055
+        }
+      ], 
+      "last_s": 44.98255395889282, 
+      "max_gap_s": 0.13942980766296387, 
+      "mean_rate_hz": 8.109754040301473, 
+      "span_s": 44.760913610458374, 
+      "topic": "/scan", 
+      "type": "sensor_msgs/LaserScan"
+    }, 
+    {
+      "count": 901, 
+      "coverage": 0.9993516792709508, 
+      "first_s": 0.009816408157348633, 
+      "header": {
+        "frame_ids": [
+          "/csi_cam_0_link"
+        ], 
+        "non_monotonic_stamps": 0, 
+        "recorded_minus_stamp_s": {
+          "max": 0.04541897773742676, 
+          "median": 0.004503965377807617, 
+          "min": 0.0032072067260742188
+        }, 
+        "zero_stamps": 0
+      }, 
+      "largest_gaps": [
+        {
+          "at_s": 18.120753288269043, 
+          "gap_s": 0.0767507553100586
+        }, 
+        {
+          "at_s": 17.815786361694336, 
+          "gap_s": 0.0758812427520752
+        }, 
+        {
+          "at_s": 23.962600708007812, 
+          "gap_s": 0.07478022575378418
+        }
+      ], 
+      "last_s": 44.96320724487305, 
+      "max_gap_s": 0.0767507553100586, 
+      "mean_rate_hz": 20.02073666186989, 
+      "span_s": 44.9533908367157, 
+      "topic": "/csi_cam_0/image_raw", 
+      "type": "sensor_msgs/Image"
+    }, 
+    {
+      "count": 91, 
+      "coverage": 0.49580086990385236, 
+      "first_s": 4.55240535736084, 
+      "header": null, 
+      "largest_gaps": [
+        {
+          "at_s": 14.779103755950928, 
+          "gap_s": 5.017787933349609
+        }, 
+        {
+          "at_s": 7.453879117965698, 
+          "gap_s": 4.324971675872803
+        }, 
+        {
+          "at_s": 22.597307205200195, 
+          "gap_s": 4.257487535476685
+        }
+      ], 
+      "last_s": 26.85479474067688, 
+      "max_gap_s": 5.017787933349609, 
+      "mean_rate_hz": 4.035442053008327, 
+      "span_s": 22.30238938331604, 
+      "topic": "/cmd_vel", 
+      "type": "geometry_msgs/Twist"
+    }, 
+    {
+      "count": 2251, 
+      "coverage": 0.9999491441444484, 
+      "first_s": 3.218650817871094e-05, 
+      "header": null, 
+      "largest_gaps": [
+        {
+          "at_s": 13.416712999343872, 
+          "gap_s": 0.04124140739440918
+        }, 
+        {
+          "at_s": 15.498090982437134, 
+          "gap_s": 0.0360565185546875
+        }, 
+        {
+          "at_s": 19.320892333984375, 
+          "gap_s": 0.03233647346496582
+        }
+      ], 
+      "last_s": 44.98029851913452, 
+      "max_gap_s": 0.04124140739440918, 
+      "mean_rate_hz": 50.021935916550305, 
+      "span_s": 44.98026633262634, 
+      "topic": "/motor/lset", 
+      "type": "std_msgs/Int32"
+    }, 
+    {
+      "count": 2245, 
+      "coverage": 0.9984319011684847, 
+      "first_s": 0.06836819648742676, 
+      "header": null, 
+      "largest_gaps": [
+        {
+          "at_s": 13.416815280914307, 
+          "gap_s": 0.041342973709106445
+        }, 
+        {
+          "at_s": 15.498204231262207, 
+          "gap_s": 0.03605389595031738
+        }, 
+        {
+          "at_s": 17.018759965896606, 
+          "gap_s": 0.03431510925292969
+        }
+      ], 
+      "last_s": 44.980385065078735, 
+      "max_gap_s": 0.041342973709106445, 
+      "mean_rate_hz": 49.96435601112617, 
+      "span_s": 44.91201686859131, 
+      "topic": "/motor/rset", 
+      "type": "std_msgs/Int32"
+    }
+  ]
+}

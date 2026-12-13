@@ -7,6 +7,6 @@ Tóm tắt bắt buộc:
 - Chung kết Smart City ngày 27/12/2026; Technical Paper hạn 20/12/2026 23:59; Shared Lab đến 19/12/2026.
 - Chỉ một sa bàn vật lý. BTC bố trí biển báo và vật cản trong ngày thi. Mã nguồn và trọng số bị niêm phong khi thi.
 - Log vận hành phải thể hiện camera và LiDAR liên tục, đi vào khối ra quyết định, và khớp hành vi xe (mục 8.6e của thể lệ). Định dạng chi tiết nằm trong Technical Guideline mà người dùng chưa có.
-- Xe (jetracer-5) chạy ROS 1 Melodic đã đo. Python 3.6 trên xe mới là suy luận, chưa đo. Chạy lệnh ROS trên Jetson, không chạy trên laptop Windows.
+- Xe (jetracer-5) chạy ROS 1 Melodic đã đo. Xe có `python3` 3.6.9 và `python` 2.7.17 (đo ngày 13/12). Chạy lệnh ROS trên Jetson, không chạy trên laptop Windows.
 - Không đổi pipeline Speed Track hay notebook đang chạy. Không phát lệnh motor/servo từ công cụ ghi dữ liệu. Không bịa topic, số đo hay kết quả.
 - Không commit khi người dùng chưa yêu cầu.

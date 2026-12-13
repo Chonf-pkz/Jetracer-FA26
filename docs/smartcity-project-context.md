@@ -84,18 +84,17 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 | Phần | Trạng thái |
 |---|---|
 | F1.1 Kiểm kê nguồn dữ liệu | **Xong về cơ bản** (mục 3). Công cụ: `tools/probe_smartcity_topics.py` |
-| F1.2 Ghi một lượt chạy | **Chạy được thật trên xe**: `tools/record_run.py` (bọc `rosbag record`), `tools/check_bag.py` (đo số message, tần suất, khoảng trống, mức phủ, độ lệch stamp). Hai bag ngắn đã ghi đúng: `stationary` 20 s và `driven` 30 s, camera + LiDAR liên tục |
-| F1.3 Phát lại trên laptop | **Công cụ đã viết, chưa thử trên bag thật.** `tools/replay_bag.py` đọc bag bằng `rosbags` (không cần ROS), xuất `replay.html` có thanh trượt: camera, LiDAR nhìn từ trên xuống, lệnh lái, odom, dòng thời gian từng topic, tuổi của khung camera/quét LiDAR. Kiểm thử bằng bag giả (18 test) và mở trang trong trình duyệt với bag giả. Bag thật vẫn nằm trên Jetson, laptop chưa có file `.bag` nào |
+| F1.2 Ghi một lượt chạy | **Xong, đã xác minh trên xe (13/12).** Lượt 240 s (xe đứng yên): camera 20,00 Hz, LiDAR 8,06 Hz, không đứt quãng, 4,45 GB. Lượt `drive2` 45 s (bánh kê hổng): camera + LiDAR + `/cmd_vel` (91 message) + motor trong cùng một bag |
+| F1.3 Phát lại trên laptop | **Xong, chạy trên bag thật.** `tools/replay_bag.py`. Đã sửa lỗi chỉ đọc một publisher của mỗi topic (làm mất 90/91 lệnh lái của `drive2`), có test hồi quy |
 | Log quyết định | Chỉ có khung `runtime/decision_log.py`, chưa có nơi nào gọi vì pipeline Smart City chưa có |
 
-Các việc chưa xong của F1 (cần xe trừ khi ghi chú khác):
-1. Lệnh lái chưa vào bag: lượt `driven` không có `/cmd_vel` và chưa biết xe có chạy thật không.
-2. Chưa thử lượt dài 4–5 phút (ảnh thô ≈ 4,5–5,6 GB mỗi lượt theo ngoại suy) và chưa biết dung lượng trống của thẻ nhớ.
-3. Chưa có `camera_info`, chưa ghi `/tf_static`; nguồn `/imu`, `/odom_raw` chưa rõ.
-4. Hai bag chưa được sao lưu về laptop (rủi ro BTC khôi phục xe).
-5. Khối ra quyết định (8.6e ii) và định dạng log chính thức chưa có (cần Technical Guideline).
-6. Đã làm ở máy không có xe (phần record/check) (10/12/2026, kiểm thử giả lập, **chưa chạy trên xe**): `record_run.py` có `--preset` (file `configs/smartcity_record_jetracer5.json`, chỉ chứa topic đã kiểm chứng) và `--expect-mb-per-s` (từ chối lượt có thời lượng nếu thẻ nhớ không chứa nổi, chừa 25%); `check_bag.py` đổi thông báo topic không có message; `.gitignore` thêm `*.bag`. Sổ tay buổi 2 trên xe: `docs/smartcity-f1-car-session-2.md` (chưa chạy). 62 kiểm thử giả lập qua.
-7. F1.3 (phát lại): xem bảng trên. Cần chạy lần đầu trên bag thật: có thể lộ lỗi về encoding ảnh (công cụ chỉ nhận `rgb8`, `bgr8`, `mono8`, và từ chối loại khác), bag nén lz4 hoặc kích thước lớn (chưa thử bag 4–5 GB).
+Các việc chưa xong của F1:
+1. Khối ra quyết định (8.6e ii) và log quyết định: chờ pipeline Smart City.
+2. Định dạng log chính thức: chờ Technical Guideline của BTC.
+3. Chưa đối chiếu lệnh lái với chuyển động thật trên sàn (mới thử khi kê hổng bánh).
+4. `/tf_static` chưa ghi.
+
+Sổ tay: `docs/smartcity-f1-car-session-2.md`. Bằng chứng: `benchmark/smartcity-f1/jetracer-5-20261213/`. Bag nằm ở `D:\JetRacer-bags` (ngoài repo) và trên xe.
 
 ### F2 — Dựng bản đồ sa bàn và ước lượng vị trí (chưa bắt đầu)
 
@@ -116,13 +115,38 @@ Mô hình xe đạp động học, đổi chiều dài/rộng/chiều dài cơ s
 - Log SLAM kết thúc khoảng 09:39:03Z, trước lượt `driven` lúc 09:40:48Z, nên không phản ánh lượt đó.
 - Tên và nhãn file khớp với nội dung (đã kiểm), nhưng nhãn "driven" chưa có bằng chứng xe thật sự chạy.
 
+### Đo thêm ngày 13/12/2026 (qua SSH `jetson@jetracer-5` và bag đã tải về)
+
+Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục này.
+
+- **Đã xác minh trên xe:** Python 3.6.9 (`python3`) và 2.7.17 (`python`). `python` import được `rosbag`; `python3` import `rosbag` lỗi thiếu `Cryptodome`; `python3` import `rospy` bị `Illegal instruction` (chưa rõ nguyên nhân). `check_bag.py` chạy bằng `python`, `record_run.py` bằng `python3`. Ổ đĩa còn trống 87 GB. Đồng hồ xe dùng múi giờ PST.
+- Hai bag buổi 1 đã sao lưu về `D:\JetRacer-bags` (ngoài repo), mã băm SHA-256 khớp `raw-bags.sha256`. `replay_bag.py` **đã chạy trên cả hai bag thật** (encoding ảnh của gscam được hỗ trợ); trang ở `reports/smartcity-replay/` (git bỏ qua).
+- **Lượt `driven` thật ra xe không chạy:** LiDAR thay đổi trung vị 1 mm so với khung đầu, khung hình camera không đổi (chỉ có một bàn tay lọt vào khoảng giây 24). Không biết bánh có quay không. Đừng dùng lượt này làm bằng chứng xe đang chạy.
+- **Camera trong cả lượt chỉ thấy một mặt tối ở rất gần, viền trắng phía dưới,** không thấy đường. Chưa rõ do bị che, còn nắp/phim hay do chỗ đặt xe. Phải kiểm tra trước lượt ghi tiếp theo.
+- **`/odom` trôi yaw, đã xác nhận bằng bag:** xe đứng yên nhưng yaw đổi 76,6° trong 19,9 s (`stationary`) và 114,2° trong 29,9 s (`driven`), khoảng 3,8°/s; x, y luôn bằng 0. Con số này thay cho ước lượng từ log gmapping ở mục 6. Chưa dùng `/odom`.
+
+### Buổi 2 trên xe qua SSH (13/12/2026, đã xác minh trên xe)
+
+- **ROS qua SSH:** `.bashrc` trên xe đặt `ROS_MASTER_URI` và `ROS_HOSTNAME` theo tên cũ `nano-4gb-jp451`, tên này không phân giải được. Ở **mọi** cửa sổ SSH chạy trước: `export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost` (chỉ có hiệu lực trong cửa sổ đó; máy khác sẽ không nối được vào ROS).
+- **Camera:** gặp `Failed to create CaptureSession`; đã hết sau `sudo systemctl restart nvargus-daemon` rồi chạy lại `csi_camera.launch`. Sau đó 20,0 Hz. `camera_info` có `K`, `D` khác 0 (nạp từ `cam_640x480.yaml`, chưa kiểm chứng độ đúng).
+- `record_run.py --preset` đã chạy trên xe: từ chối đúng khi camera không phát, và ghi thành công lượt 5 giây. Bag `camcheck` phát lại trên laptop: camera 20,0 Hz, LiDAR 7,97 Hz, odom 23,4 Hz, camera thấy rõ cảnh trước xe (ảnh hơi ám hồng ở giữa).
+- **Yaw:** đứng yên 10 giây không đổi (không tái hiện được mức trôi 3,8°/s của buổi 1, chưa rõ vì sao). Xoay xe bằng tay khoảng 90°, `/odom` và `/imu` cùng đổi khoảng -91° (chiều xoay thực tế chưa xác nhận).
+
+### Lái thử, bag `drive2` (13/12, bánh kê hổng, đã xác minh trên xe)
+
+- **Đường lệnh lái:** `/cmd_vel` → node `/jetracer` (C++, gửi 50 lần/giây) → vi điều khiển qua serial `/dev/ttyACM0`. Đường ROS không dùng PCA9685 trực tiếp như ghi chú cũ. Node đặt lệnh về 0 nếu quá **1 giây** không có `/cmd_vel` mới (đọc mã nguồn và đo được đúng 1,0 s).
+- **Đối chiếu:** `/motor/lset|rset` đổi sau lệnh 20–40 ms. `linear.x = 0.15` cho set 16/16; thêm `angular.z = +0.2` cho 14/18 (trái), `-0.2` cho 18/14 (phải). Người dùng nhìn thấy bánh trước bẻ trái rồi phải, đúng thứ tự.
+- `/motor/lvel|rvel` dao động quanh giá trị đặt: nhiều khả năng là phản hồi đo được (encoder), chưa kiểm chứng.
+- **Odom:** `/odom_raw` và `/odom` đổi theo bánh dù xe đứng yên (kê hổng), tức odom lấy từ bánh. x, y bằng 0 ở buổi 1 là vì xe chưa từng chạy. Yaw của `/odom` theo IMU và không đổi (đúng); yaw của `/odom_raw` đổi theo lệnh lái. `twist` của `/odom` luôn bằng 0, dùng `/odom_raw` nếu cần vận tốc. `/odom_raw` báo 0,10 m/s khi đặt 0,15; chưa đo trên sàn để biết số nào đúng.
+- `rostopic pub` chạy ở cửa sổ khác dễ lệch khỏi khoảng ghi; hãy đợi `rosbag` subscribe `/cmd_vel` rồi mới phát.
+
 ## 7. Câu hỏi mở
 
 1. Technical Guideline của Chung kết: định dạng log, ngưỡng, danh mục tham số được chỉnh, kịch bản, checkpoint.
 2. Bản đồ lưu sẵn trên xe có được dùng khi thi không (8.6d)?
 3. Ghi ảnh nén thay cho ảnh thô có được chấp nhận không?
 4. BTC có cấp launch/package riêng cho ngày thi, hay vẫn dùng `jetracer_ros` hiện tại?
-5. Lượt `driven` điều khiển bằng cách nào, và xe có chạy không?
+5. Khi chạy thật trên sàn sẽ lái bằng gì? (Mới thử bằng `rostopic pub`; xe không có `teleop_twist_keyboard`.)
 6. Xe thi ngày 27/12 là xe nào, cấu hình có đúng như `jetracer-5`?
 7. Còn bao nhiêu ca Shared Lab đến 19/12?
 8. Kích thước thật của sa bàn và vị trí các yếu tố riêng của Bài 3.
