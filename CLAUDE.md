@@ -1,6 +1,6 @@
 # JetRacer FA26
 
-Đọc [docs/smartcity-project-context.md](docs/smartcity-project-context.md) trước khi làm việc liên quan Smart City. Tài liệu đó ghi thể lệ, sa bàn, xe, F1–F4, các việc đã làm, rủi ro mở và quy tắc làm việc.
+Đọc [docs/smartcity-project-context.md](docs/smartcity-project-context.md) trước khi làm việc liên quan Smart City. Tài liệu đó ghi thể lệ, sa bàn, xe, F1–F4, các việc đã làm, rủi ro mở và quy tắc làm việc. Lệnh chạy từ lúc mở máy và việc tiếp theo ở [docs/bat-dau.md](docs/bat-dau.md); cập nhật file đó khi xong một việc.
 
 Tóm tắt bắt buộc:
 - Trả lời bằng tiếng Việt. Ghi rõ phần "đã xác minh trên xe" khác với "kiểm thử giả lập" và "chưa xác minh".

@@ -24,7 +24,7 @@ là lựa chọn chỉ dùng mask được kiểm tra thủ công. IoU chỉ đ�
 
 Mỗi phase có commit với summary và description riêng. Dataset, checkpoint,
 model export, mask đề xuất và lượt chạy nằm trong `.gitignore`.
-Xem [trạng thái](docs/phase-status.md) và [kế hoạch](docs/plans/2026-11-20-speedtrack-benchmarks.md).
+Mở máy làm tiếp: xem [docs/bat-dau.md](docs/bat-dau.md).
 
 ## Train trên PC
 

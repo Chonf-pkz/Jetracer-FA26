@@ -26,6 +26,7 @@ TYPES = {
     "cmd": "geometry_msgs/Twist",
     "odom": "nav_msgs/Odometry",
 }
+DECISION_TOPIC = "/smartcity/decision"  # std_msgs/String, one decision-log record per message
 DEFAULT_MAX_FRAMES = 1200
 JPEG_QUALITY = 80
 
@@ -117,6 +118,13 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
         for connection in reader.connections:
             by_topic.setdefault(connection.topic, []).append(connection)
         picked = pick_topics(reader.connections, chosen_topics)
+        wanted_decision = chosen_topics.get("decision")
+        decision_topic = wanted_decision or DECISION_TOPIC
+        has_decisions = any(_short_type(c.msgtype) == "std_msgs/String" for c in by_topic.get(decision_topic, ()))
+        if wanted_decision and not has_decisions:
+            raise ReplayError("--decision-topic {} is not a std_msgs/String topic in this bag".format(wanted_decision))
+        if has_decisions:
+            picked["decision"] = decision_topic
         roles = {topic: role for role, topic in picked.items() if topic}
         start_ns, end_ns = reader.start_time, reader.end_time
         duration = (end_ns - start_ns) / 1e9
@@ -130,7 +138,7 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
         frames, scans = [], []
         encoded = {"image": {}, "scan": {}}
         times, image_idx, image_age, scan_idx, scan_age = [], [], [], [], []
-        cmds, odoms = [], []
+        cmds, odoms, decisions = [], [], []
         timeline = {topic: [] for topic in roles}
         next_sample = 0
 
@@ -167,6 +175,15 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
             elif role == "cmd":
                 message = reader.deserialize(raw, connection.msgtype)
                 cmds.append([rel, round(float(message.linear.x), 4), round(float(message.angular.z), 4)])
+            elif role == "decision":
+                try:
+                    record = json.loads(reader.deserialize(raw, connection.msgtype).data)
+                    made = record["decision"]
+                    free = made.get("free_m") or {}
+                    decisions.append([rel, str(made["state"]), str(made["reason"]),
+                                      free.get("left"), free.get("center"), free.get("right")])
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    raise ReplayError("{} has a message that is not a decision record".format(connection.topic))
             elif role == "odom":
                 message = reader.deserialize(raw, connection.msgtype)
                 pose = message.pose.pose
@@ -197,7 +214,8 @@ def build_replay(bag_path, rate_hz, max_frames, chosen_topics):
             },
             "times": times, "image_idx": image_idx, "image_age_ms": image_age,
             "scan_idx": scan_idx, "scan_age_ms": scan_age,
-            "frames": frames, "scans": scans, "cmd": cmds, "odom": odoms, "timeline": timeline,
+            "frames": frames, "scans": scans, "cmd": cmds, "odom": odoms,
+            "decision": decisions, "timeline": timeline,
         }
 
 
@@ -239,6 +257,7 @@ const st=$('stats');st.textContent=Object.keys(M.stats).map(t=>{const s=M.stats[
  return t+': '+s.count+' msg, '+(s.rate_hz===null?'?':s.rate_hz)+' Hz, khoảng trống lớn nhất '+(s.max_gap_s===null?'?':s.max_gap_s)+' s';}).join(' | ');
 const slider=$('slider');slider.max=Math.max(0,D.times.length-1);
 function latest(list,t){let lo=0,hi=list.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(list[m][0]<=t){r=m;lo=m+1}else hi=m-1}return r;}
+function esc(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function row(k,v){return '<tr><th>'+k+'</th><td class="mono">'+v+'</td></tr>';}
 function draw(i){
  const t=D.times[i];$('clock').textContent=t.toFixed(2)+' s';
@@ -260,6 +279,10 @@ function draw(i){
  h+=row('Lệnh lái',ci<0?'chưa có':'v='+D.cmd[ci][1]+' m/s, w='+D.cmd[ci][2]+' rad/s, cũ '+Math.round((t-D.cmd[ci][0])*1000)+' ms');
  const oi=latest(D.odom,t);
  h+=row('Odom',oi<0?'chưa có':'x='+D.odom[oi][1]+' y='+D.odom[oi][2]+' yaw='+D.odom[oi][3]+'&deg;');
+ const di=latest(D.decision,t);
+ if(M.topics.decision){const d=di<0?null:D.decision[di];
+  h+=row('Quyết định',d?esc(d[1]+' ('+d[2]+'), cũ '+Math.round((t-d[0])*1000)+' ms'):'chưa có');
+  h+=row('Trống T/G/P',d&&d[4]!==null?esc(d[3]+' / '+d[4]+' / '+d[5]+' m'):'-');}
  $('readout').innerHTML=h;
  const tl=$('timeline'),q=tl.getContext('2d'),topics=Object.keys(D.timeline),T=M.duration_s||1,L=10,Wd=tl.width-2*L;
  q.fillStyle='#fff';q.fillRect(0,0,tl.width,tl.height);q.font='11px sans-serif';
@@ -300,6 +323,7 @@ def parse_args(argv):
     parser.add_argument("--max-frames", type=int, default=DEFAULT_MAX_FRAMES)
     for role, msgtype in TYPES.items():
         parser.add_argument("--{}-topic".format(role), help="topic of type {} (auto when unique)".format(msgtype))
+    parser.add_argument("--decision-topic", help="std_msgs/String decision records (default {})".format(DECISION_TOPIC))
     return parser.parse_args(argv)
 
 
@@ -316,7 +340,7 @@ def main(argv=None):
             raise ReplayError("Bag not found: {}".format(args.bag))
         if args.max_frames <= 0:
             raise ReplayError("--max-frames must be positive")
-        chosen = {role: getattr(args, role + "_topic") for role in TYPES}
+        chosen = {role: getattr(args, role + "_topic") for role in list(TYPES) + ["decision"]}
         replay = build_replay(args.bag, args.rate, args.max_frames, chosen)
         html_path = write_outputs(args.out_dir, replay)
     except (ReplayError, OSError) as exc:

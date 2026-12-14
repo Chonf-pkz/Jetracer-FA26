@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "description": "For a run with tools/decision_node.py running: the verified jetracer-5 topics plus the decision records, wheel odometry and motor values. /cmd_vel is idle until something drives the car.",
+  "topics": [
+    "/scan",
+    "/tf",
+    "/odom",
+    "/odom_raw",
+    "/csi_cam_0/image_raw",
+    "/cmd_vel",
+    "/motor/lset",
+    "/motor/rset",
+    "/motor/lvel",
+    "/motor/rvel",
+    "/smartcity/decision"
+  ],
+  "allow_idle": [
+    "/cmd_vel"
+  ],
+  "expected_mb_per_s": 18.6,
+  "provenance": "Rate taken from smartcity_record_jetracer5.json; the added topics are small. All except /smartcity/decision were seen on jetracer-5 (drive2 bag, 2026-12-13)."
+}

@@ -1,5 +1,7 @@
-# Ngữ cảnh dự án JetRacer FA26 — Smart City (cập nhật 10/12/2026)
+# Ngữ cảnh dự án JetRacer FA26 — Smart City (cập nhật 14/12/2026)
 
+
+Mở máy để làm tiếp: [bat-dau.md](bat-dau.md).
 
 **Cách đọc:** mục nào ghi "đã xác minh" nghĩa là có file bằng chứng trong repo hoặc đo trên xe. Mục ghi "chưa xác minh" hoặc "suy luận" thì chưa chắc. Nguồn chính của thể lệ là file `C:\Users\ASUS\Downloads\Thể_lệ_JetRacer_FA2026.docx` (ngoài repo); ghi chú vận hành xe cũ của người dùng là `C:\Users\ASUS\Downloads\Hướng dẫn JetRacer.docx` (ngoài repo, chưa kiểm chứng lại).
 
@@ -73,7 +75,7 @@ Chạy lệnh ROS trên **Jetson** (terminal JupyterLab `http://<JETSON_IP>:8888
 
 ## 4. Việc đã làm trước Smart City (Speed Track)
 
-Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, MobileNetV3-Small, lane segmentation + hình học), train trên PC, export ONNX, runtime cho Nano, notebook điều khiển và benchmark từng lượt, bộ điều khiển ga thích nghi, học throttle trên xe, hiệu chỉnh pitch/roll bằng bàn cờ. Chi tiết ở `README.md`, `docs/phase-status.md`, `docs/benchmark-protocol.md`, `docs/model-contract.md`. Không có encoder: ga là lệnh chuẩn hóa, không phải tốc độ đo. Smart City chưa có pipeline nhận biển báo, đèn, vật cản hay hợp nhất cảm biến.
+Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, MobileNetV3-Small, lane segmentation + hình học), train trên PC, export ONNX, runtime cho Nano, notebook điều khiển và benchmark từng lượt, bộ điều khiển ga thích nghi, học throttle trên xe, hiệu chỉnh pitch/roll bằng bàn cờ. Chi tiết ở `README.md`, `docs/benchmark-protocol.md`, `docs/model-contract.md`. Không có encoder: ga là lệnh chuẩn hóa, không phải tốc độ đo. Smart City chưa có pipeline nhận biển báo, đèn, vật cản hay hợp nhất cảm biến.
 
 ## 5. Kế hoạch F1–F4 (mục tiêu dài hạn do người dùng đặt)
 
@@ -86,15 +88,15 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 | F1.1 Kiểm kê nguồn dữ liệu | **Xong về cơ bản** (mục 3). Công cụ: `tools/probe_smartcity_topics.py` |
 | F1.2 Ghi một lượt chạy | **Xong, đã xác minh trên xe (13/12).** Lượt 240 s (xe đứng yên): camera 20,00 Hz, LiDAR 8,06 Hz, không đứt quãng, 4,45 GB. Lượt `drive2` 45 s (bánh kê hổng): camera + LiDAR + `/cmd_vel` (91 message) + motor trong cùng một bag |
 | F1.3 Phát lại trên laptop | **Xong, chạy trên bag thật.** `tools/replay_bag.py`. Đã sửa lỗi chỉ đọc một publisher của mỗi topic (làm mất 90/91 lệnh lái của `drive2`), có test hồi quy |
-| Log quyết định | `runtime/decision_log.py` mới được gọi khi chạy logic né offline trên bag; chưa có node chạy trên xe |
+| Log quyết định | Có node chạy bóng `tools/decision_node.py` (ghi log, phát `/smartcity/decision`, không phát lệnh lái) và `tools/check_decisions.py`. Đã chạy trên xe 14/12 (Python 2.7); chưa đối chiếu bag bằng `check_decisions.py` |
 
 Các việc chưa xong của F1:
-1. Khối ra quyết định (8.6e ii) và log quyết định: chờ pipeline Smart City.
+1. Khối ra quyết định (8.6e ii): chạy node bóng trên xe và kiểm tra bag (mục "Chốt F1" trong `docs/bat-dau.md`). Camera chưa đi vào quyết định.
 2. Định dạng log chính thức: chờ Technical Guideline của BTC.
 3. Chưa đối chiếu lệnh lái với chuyển động thật trên sàn (mới thử khi kê hổng bánh).
-4. `/tf_static` chưa ghi.
+4. ~~`/tf_static` chưa ghi~~ Đóng (14/12): không node nào phát `/tf_static`; các transform tĩnh (`laser_frame`, `base_imu_link`) có trong `/tf` của bag `drive2` và `camcheck`.
 
-Sổ tay: `docs/smartcity-f1-car-session-2.md`. Bằng chứng: `benchmark/smartcity-f1/jetracer-5-20261213/`. Bag nằm ở `D:\JetRacer-bags` (ngoài repo) và trên xe.
+Cách chạy: `docs/bat-dau.md`. Bằng chứng: `benchmark/smartcity-f1/jetracer-5-20261213/`. Bag nằm ở `D:\JetRacer-bags` (ngoài repo) và trên xe.
 
 ### F2 — Dựng bản đồ sa bàn và ước lượng vị trí (chưa bắt đầu)
 
@@ -140,7 +142,9 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 - **Odom:** `/odom_raw` và `/odom` đổi theo bánh dù xe đứng yên (kê hổng), tức odom lấy từ bánh. x, y bằng 0 ở buổi 1 là vì xe chưa từng chạy. Yaw của `/odom` theo IMU và không đổi (đúng); yaw của `/odom_raw` đổi theo lệnh lái. `twist` của `/odom` luôn bằng 0, dùng `/odom_raw` nếu cần vận tốc. `/odom_raw` báo 0,10 m/s khi đặt 0,15; chưa đo trên sàn để biết số nào đúng.
 - `rostopic pub` chạy ở cửa sổ khác dễ lệch khỏi khoảng ghi; hãy đợi `rosbag` subscribe `/cmd_vel` rồi mới phát.
 
-### Bài 2: logic né vật cản (bắt đầu 13/12, mới chạy trên laptop, **chưa chạy trên xe**)
+### Bài 2: logic né vật cản (bắt đầu 13/12, chạy trên xe 14/12)
+
+**Trên xe 14/12 (người dùng quan sát và log dán lại):** `decision_node.py --drive` chạy được; với hộp hẹp xe rẽ né (`avoid_left`). Vật phẳng rộng 37 cm làm cả ba hành lang bị chặn khi `lane_shift_m` = 0,3, nên xe dừng. Đã tăng lên 0,4 và kiểm thêm dải giữa hai hành lang (chỉ kiểm thử giả lập). Chưa đo bề rộng đường sa bàn, nên chưa biết lệch 40 cm có ra khỏi đường không. Các gạch đầu dòng dưới đây ghi từ 13/12.
 
 - `runtime/obstacle_avoidance.py` (chỉ thư viện chuẩn, không ROS, không phát lệnh): trạng thái `forward` / `slow` / `avoid_left` / `avoid_right` / `stop`; ba hành lang trái, giữa, phải; lọc cụm nhiễu; giữ bên đã chọn; dừng khi scan cũ hoặc ít điểm hợp lệ. Có `allowed_sides` để phần bám làn cấm một bên.
 - `configs/smartcity_avoidance.json`: **`car_half_width_m` và `car_front_m` chưa đo**, ngưỡng và tốc độ là giá trị ban đầu.
@@ -148,7 +152,7 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 - **Hướng LiDAR:** `/tf` của xe khai `laser_frame` quay 180° so với `base_footprint` (góc 0° hướng ra sau). Hai quan sát trong bag khớp với điều này (bàn tay bên phải, vật chắn trước mũi); chưa thử bằng vật đặt có chủ đích. `replay_bag.py` vẫn vẽ theo khung LiDAR, tức ngược với thân xe.
 - Trên các bag hiện có, logic ra `stop` 100% vì xe để trên bàn có vật sát mũi. **Chưa có dữ liệu nào ở chỗ trống để đánh giá việc né.**
 - Giới hạn: không thấy vạch làn và vật thấp hơn mặt quét, không tự về làn sau khi né, "không có phản hồi" được coi là trống.
-- Chưa có node ROS. `python3` import `rospy` đang crash; `decision_log.py` chỉ chạy Python 3, nên nếu node phải chạy Python 2 thì cần sửa.
+- Node ROS mới có ở dạng chạy bóng (`tools/decision_node.py`), viết cho Python 2.7 vì `python3` import `rospy` đang crash. Chưa chạy trên Python 2.7 thật.
 
 ## 7. Câu hỏi mở
 
@@ -170,15 +174,17 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 | `tools/record_run.py` | Ghi một lượt (ROS 1). Từ chối nếu topic chưa có publisher, sẽ ghi đè, hay thiếu dung lượng. Không phát lệnh lái |
 | `tools/replay_bag.py` | Phát lại bag trên laptop thành một trang HTML (cần `requirements-smartcity-laptop.txt`, cài trong `.venv`). Chỉ đọc bag |
 | `tools/check_bag.py` | Báo cáo đo từ bag. Python 2.7 hoặc 3 (chưa thử trên 2.7 thật). Không có ngưỡng mặc định |
-| `runtime/decision_log.py` | Khung JSON-lines cho quyết định lái, chưa được gọi |
-| `docs/smartcity-f1-car-session.md` | Sổ tay buổi 1 trên xe (đã chạy) |
-| `docs/smartcity-f1-car-session-2.md` | Sổ tay buổi 2 trên xe (chưa chạy): sao lưu bag, odom/IMU, lượt 4 phút, lệnh lái, `camera_info` |
+| `runtime/decision_log.py` | Ghi JSON-lines cho quyết định lái; Python 2.7 và 3 |
+| `tools/decision_node.py` | Node ROS quyết định (Python 2.7). Mặc định chạy bóng; `--drive` (tối đa 300 s) mới phát `/cmd_vel`; đã chạy trên xe 14/12 |
+| `runtime/gap_follow.py`, `configs/smartcity_gap.json` | Đi theo khoảng trống (`decision_node.py --gap`). Thêm 14/12, chỉ kiểm thử giả lập |
+| `tools/show_decisions.py` | In log quyết định dễ đọc, kèm vị trí và kích thước vật đang chặn |
+| `tools/check_decisions.py` | Trên laptop: đối chiếu quyết định trong bag với scan và file log |
+| `configs/smartcity_record_jetracer5_decision.json` | Preset ghi kèm `/smartcity/decision`, `/odom_raw`, motor |
+| `docs/bat-dau.md` | Việc tiếp theo và lệnh chạy từ lúc mở máy |
 | `configs/smartcity_record_jetracer5.json` | Preset topic đã kiểm chứng và tốc độ ghi đo được (18,6 MB/s) |
-| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | 80 kiểm thử giả lập (18 trong số đó cần `rosbags`, tự bỏ qua nếu thiếu), không cần ROS, **không phải kết quả trên xe** |
+| `tests/test_smartcity_*.py`, `tests/test_decision_log.py` | kiểm thử giả lập (106 passed ngày 14/12; phần cần `rosbags` tự bỏ qua nếu thiếu), không cần ROS, **không phải kết quả trên xe** |
 
-Chạy kiểm thử mới (trong `.venv` để có `rosbags`): `.venv\Scripts\python.exe -m pytest tests/test_smartcity_topic_inventory.py tests/test_smartcity_record_run.py tests/test_smartcity_check_bag.py tests/test_decision_log.py tests/test_smartcity_replay_bag.py -q`.
-
-Xem một bag trên laptop: `.venv\Scripts\python.exe tools/replay_bag.py <bag> --out-dir <thư mục mới> --rate 2`, rồi mở `replay.html`.
+Lệnh chạy kiểm thử và xem bag: xem `docs/bat-dau.md`.
 
 ## 9. Quy tắc làm việc đã thống nhất
 

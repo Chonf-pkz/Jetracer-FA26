@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "provenance": "lidar_yaw_deg and lidar_x/y come from the car's own /tf (base_footprint to laser_frame) in the drive2 bag of 2026-12-13; not yet checked with an object in front. car_half_width_m and car_front_m are NOT MEASURED placeholders. Distances, shifts and speeds are starting values for offline tests, never tried with the car moving on the floor.",
+  "provenance": "lidar_yaw_deg and lidar_x/y come from the car's own /tf (base_footprint to laser_frame) in the drive2 bag of 2026-12-13; not yet checked with an object in front. car_half_width_m and car_front_m are NOT MEASURED placeholders. Distances, shifts and speeds are starting values for offline tests, still to be tuned on the floor. lane_shift_m 0.4 (was 0.3) so that a centred obstacle 37 cm wide, the size seen on 2026-12-14, leaves a side open; road width NOT MEASURED.",
   "lidar_yaw_deg": 180.0,
   "lidar_x_m": 0.0,
   "lidar_y_m": 0.0,
@@ -10,7 +10,7 @@
   "stop_distance_m": 0.3,
   "slow_distance_m": 0.8,
   "look_ahead_m": 2.0,
-  "lane_shift_m": 0.3,
+  "lane_shift_m": 0.4,
   "cluster_gap_m": 0.08,
   "min_cluster_points": 3,
   "min_valid_fraction": 0.2,

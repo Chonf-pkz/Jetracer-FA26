@@ -23,6 +23,7 @@ SLOW = "slow"
 AVOID_LEFT = "avoid_left"
 AVOID_RIGHT = "avoid_right"
 STOP = "stop"
+STRIP_TOLERANCE_M = 0.1  # depth noise allowed on the face of the obstacle ahead
 SIDES = ("left", "right")
 
 FLOAT_KEYS = (
@@ -117,16 +118,56 @@ def obstacle_clusters(points, config):
     return [cluster for cluster in clusters if len(cluster) >= config["min_cluster_points"]]
 
 
-def free_distance(clusters, offset_y, config):
-    """Clear distance ahead of the front bumper in a straight corridor centred on offset_y."""
-    half = config["car_half_width_m"] + config["safety_margin_m"]
-    nearest = config["look_ahead_m"]
+def nearest_blocker(clusters, offset_y, config, half=None):
+    """(clear distance, blocker) for a straight corridor centred on offset_y.
+
+    The distance is measured from the front bumper. ``blocker`` is None when the
+    corridor is clear, else it describes the object that limits it, so a log can
+    show why: the limiting point, the object's extent and its number of returns.
+    """
+    if half is None:
+        half = config["car_half_width_m"] + config["safety_margin_m"]
+    front = config["car_front_m"]
+    nearest, point, found = config["look_ahead_m"], None, None
     for cluster in clusters:
         for x, y in cluster:
-            ahead = x - config["car_front_m"]
+            ahead = x - front
             if 0.0 < ahead < nearest and abs(y - offset_y) <= half:
-                nearest = ahead
-    return nearest
+                nearest, point, found = ahead, (x, y), cluster
+    if found is None:
+        return nearest, None
+    xs = [x - front for x, _ in found]
+    ys = [y for _, y in found]
+    return nearest, {
+        "ahead_m": round(nearest, 3), "y_m": round(point[1], 3),
+        "from_nose_m": [round(min(xs), 3), round(max(xs), 3)],
+        "span_y_m": [round(min(ys), 3), round(max(ys), 3)],
+        "points": len(found),
+    }
+
+
+def free_distance(clusters, offset_y, config):
+    """Clear distance ahead of the front bumper in a straight corridor centred on offset_y."""
+    return nearest_blocker(clusters, offset_y, config)[0]
+
+
+def side_blocker(clusters, side, center_free, config):
+    """Like nearest_blocker for the lane ``side`` (+1 left, -1 right) the car would move into.
+
+    When lane_shift_m is more than twice the half width, there is a strip between
+    the centre corridor and the side corridor that neither of them looks at. A
+    return there that is clearly nearer than the obstacle ahead (a wall or kerb
+    alongside) blocks that side too; the edges of the obstacle itself do not.
+    """
+    shift = config["lane_shift_m"]
+    half = config["car_half_width_m"] + config["safety_margin_m"]
+    free, blocker = nearest_blocker(clusters, side * shift, config)
+    if shift > 2.0 * half:
+        strip_free, strip_blocker = nearest_blocker(
+            clusters, side * shift / 2.0, config, half=shift / 2.0 - half)
+        if strip_free < center_free - STRIP_TOLERANCE_M and strip_free < free:
+            return strip_free, strip_blocker
+    return free, blocker
 
 
 class Avoider(object):
@@ -144,12 +185,10 @@ class Avoider(object):
         config = self.config
         points, valid = scan_points(angle_min, angle_increment, ranges, range_min, range_max, config)
         clusters = obstacle_clusters(points, config)
-        shift = config["lane_shift_m"]
-        free = {
-            "left": free_distance(clusters, shift, config),
-            "center": free_distance(clusters, 0.0, config),
-            "right": free_distance(clusters, -shift, config),
-        }
+        free, blockers = {}, {}
+        free["center"], blockers["center"] = nearest_blocker(clusters, 0.0, config)
+        for name, side in (("left", 1), ("right", -1)):
+            free[name], blockers[name] = side_blocker(clusters, side, free["center"], config)
         if scan_age_s > config["max_scan_age_s"]:
             state, reason = self._stop("scan_too_old")
         elif valid < config["min_valid_fraction"]:
@@ -161,7 +200,13 @@ class Avoider(object):
             "state": state, "reason": reason, "linear": linear, "angular": angular,
             "free_m": dict((key, round(value, 3)) for key, value in free.items()),
             "valid_fraction": round(valid, 3), "clusters": len(clusters),
+            "blockers": blockers,
         }
+
+    def lost_scan(self):
+        """Decision for when scans stop arriving: there is nothing to measure."""
+        state, reason = self._stop("no_scan")
+        return {"state": state, "reason": reason, "linear": 0.0, "angular": 0.0}
 
     def _stop(self, reason):
         self.side, self._clear = None, 0
