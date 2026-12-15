@@ -12,7 +12,7 @@ Mở máy để làm tiếp: [bat-dau.md](bat-dau.md).
 | Mốc | Ngày |
 |---|---|
 | Vòng loại Speed Track (đã xong) | 29/11/2026 |
-| Shared Lab đợt 2 (dùng xe luyện tập, ca tối đa 2 giờ) | 30/11 – 19/12/2026 |
+| Shared Lab đợt 2 (dùng xe luyện tập, ca tối đa 2 giờ) | 30/11 – 19/12/2026 theo thể lệ; người dùng báo 15/12 là đến 24/12/2026 |
 | Workshop 3: Sensor Fusion và ra quyết định (Smart City) | 09/12/2026 |
 | Hạn nộp Technical Paper (kèm video, mã nguồn, log vận hành) | 20/12/2026 23:59 |
 | **Chung kết Smart City, Oral Defense, trao giải** | **27/12/2026** |
@@ -79,7 +79,7 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 
 ## 5. Kế hoạch F1–F4 (mục tiêu dài hạn do người dùng đặt)
 
-Đánh giá của trợ lý (không phải thể lệ): điểm chấm trực tiếp là các lượt chạy, log, paper và Oral Defense. F2–F4 là công cụ hỗ trợ, không được chấm riêng. Với thời gian còn lại (Shared Lab hết 19/12), F1 và đường ra quyết định bằng camera + LiDAR quan trọng hơn bản đồ 3D, RL hay mô phỏng.
+Đánh giá của trợ lý (không phải thể lệ): điểm chấm trực tiếp là các lượt chạy, log, paper và Oral Defense. F2–F4 là công cụ hỗ trợ, không được chấm riêng. Với thời gian còn lại (Shared Lab hết 24/12 theo người dùng báo 15/12, thể lệ ghi 19/12), F1 và đường ra quyết định bằng camera + LiDAR quan trọng hơn bản đồ 3D, RL hay mô phỏng.
 
 ### F1 — Ghi và phát lại dữ liệu
 
@@ -88,10 +88,10 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 | F1.1 Kiểm kê nguồn dữ liệu | **Xong về cơ bản** (mục 3). Công cụ: `tools/probe_smartcity_topics.py` |
 | F1.2 Ghi một lượt chạy | **Xong, đã xác minh trên xe (13/12).** Lượt 240 s (xe đứng yên): camera 20,00 Hz, LiDAR 8,06 Hz, không đứt quãng, 4,45 GB. Lượt `drive2` 45 s (bánh kê hổng): camera + LiDAR + `/cmd_vel` (91 message) + motor trong cùng một bag |
 | F1.3 Phát lại trên laptop | **Xong, chạy trên bag thật.** `tools/replay_bag.py`. Đã sửa lỗi chỉ đọc một publisher của mỗi topic (làm mất 90/91 lệnh lái của `drive2`), có test hồi quy |
-| Log quyết định | Có node chạy bóng `tools/decision_node.py` (ghi log, phát `/smartcity/decision`, không phát lệnh lái) và `tools/check_decisions.py`. Đã chạy trên xe 14/12 (Python 2.7); chưa đối chiếu bag bằng `check_decisions.py` |
+| Log quyết định | Có node chạy bóng `tools/decision_node.py` (ghi log, phát `/smartcity/decision`, không phát lệnh lái) và `tools/check_decisions.py`. Đã chạy trên xe 14/12 (Python 2.7). 15/12: một lượt xe tự lái có ghi bag (camera, LiDAR, quyết định, `/cmd_vel`), `check_decisions.py` trên laptop khớp 475/475 quyết định với log của node, 473 khớp một scan trong bag, 2 quyết định không có scan (dừng `no_scan`). Còn thiếu: camera chưa vào quyết định; định dạng log chưa đối chiếu Technical Guideline |
 
 Các việc chưa xong của F1:
-1. Khối ra quyết định (8.6e ii): chạy node bóng trên xe và kiểm tra bag (mục "Chốt F1" trong `docs/bat-dau.md`). Camera chưa đi vào quyết định.
+1. Khối ra quyết định (8.6e ii): phần ghi và đối chiếu bag đã chạy trên xe 15/12 (mục "Chốt F1 khi xe tự lái" trong `docs/bat-dau.md`). Camera chưa đi vào quyết định, và node còn ngưng 0,6–0,8 s khi ghi bag.
 2. Định dạng log chính thức: chờ Technical Guideline của BTC.
 3. Chưa đối chiếu lệnh lái với chuyển động thật trên sàn (mới thử khi kê hổng bánh).
 4. ~~`/tf_static` chưa ghi~~ Đóng (14/12): không node nào phát `/tf_static`; các transform tĩnh (`laser_frame`, `base_imu_link`) có trong `/tf` của bag `drive2` và `camcheck`.
@@ -162,7 +162,7 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 4. BTC có cấp launch/package riêng cho ngày thi, hay vẫn dùng `jetracer_ros` hiện tại?
 5. Khi chạy thật trên sàn sẽ lái bằng gì? (Mới thử bằng `rostopic pub`; xe không có `teleop_twist_keyboard`.)
 6. Xe thi ngày 27/12 là xe nào, cấu hình có đúng như `jetracer-5`?
-7. Còn bao nhiêu ca Shared Lab đến 19/12?
+7. Còn bao nhiêu ca Shared Lab đến 24/12?
 8. Kích thước thật của sa bàn và vị trí các yếu tố riêng của Bài 3.
 
 ## 8. File bằng chứng và công cụ trong repo
@@ -177,6 +177,8 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 | `runtime/decision_log.py` | Ghi JSON-lines cho quyết định lái; Python 2.7 và 3 |
 | `tools/decision_node.py` | Node ROS quyết định (Python 2.7). Mặc định chạy bóng; `--drive` (tối đa 300 s) mới phát `/cmd_vel`; đã chạy trên xe 14/12 |
 | `runtime/gap_follow.py`, `configs/smartcity_gap.json` | Đi theo khoảng trống (`decision_node.py --gap`). Thêm 14/12, chỉ kiểm thử giả lập |
+| `tools/bag_speed.py`, `configs/smartcity_record_jetracer5_speed.json` | Tốc độ từ bag (`/odom_raw` so với `/cmd_vel`), bộ ghi không camera. Chưa hiệu chỉnh bằng thước. Thêm 15/12, kiểm thử giả lập |
+| `tools/summarize_run.py`, `docs/smartcity-nhat-ky-chay.md` | Tóm tắt mỗi lượt chạy (thời gian, dừng, đổi trạng thái, tốc độ theo lệnh) và nhật ký chạy thử theo ngày. Thêm 15/12, kiểm thử giả lập |
 | `tools/show_decisions.py` | In log quyết định dễ đọc, kèm vị trí và kích thước vật đang chặn |
 | `tools/check_decisions.py` | Trên laptop: đối chiếu quyết định trong bag với scan và file log |
 | `configs/smartcity_record_jetracer5_decision.json` | Preset ghi kèm `/smartcity/decision`, `/odom_raw`, motor |

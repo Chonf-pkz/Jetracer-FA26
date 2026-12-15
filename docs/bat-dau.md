@@ -2,7 +2,7 @@
 
 Chép lệnh theo thứ tự từ trên xuống. Ngữ cảnh đầy đủ (thể lệ, xe, các phát hiện): [smartcity-project-context.md](smartcity-project-context.md).
 
-**Hạn (tính từ 14/12/2026):** Shared Lab hết **19/12**, Technical Paper nộp trước **20/12 23:59**, Chung kết **27/12**.
+**Hạn (tính từ 15/12/2026):** Shared Lab hết **24/12** (người dùng báo 15/12; thể lệ ghi 19/12), Technical Paper nộp trước **20/12 23:59**, Chung kết **27/12**.
 
 | Tab | Chạy ở đâu | Dùng để | Gõ thêm lệnh vào được không |
 |---|---|---|---|
@@ -43,18 +43,24 @@ Trong JupyterLab:
 cd D:\My-Project\Jetracer-FA26
 ```
 
-**Chỉ khi code vừa sửa, xe bị khôi phục, hoặc đổi xe:** chép code lên xe (hỏi mật khẩu vài lần là bình thường).
+**Chỉ khi code vừa sửa, xe bị khôi phục, hoặc đổi xe** (không thì bỏ qua cả mục này). Hai lệnh `scp` dưới chép **toàn bộ** code hiện tại. Lệnh `mkdir` chỉ cần khi xe chưa có thư mục `smartcity-f1/runtime`. Kiểm tra trên xe xem đã có bản mới chưa:
+
+```bash
+ls ~/smartcity-f1/runtime/gap_follow.py ~/smartcity-f1/smartcity_gap.json
+```
+
+Báo `No such file` thì chép (hỏi mật khẩu vài lần là bình thường).
 
 ```powershell
 ssh jetson@jetracer-5 "mkdir -p ~/smartcity-f1/runtime"
 ```
 
 ```powershell
-scp tools\decision_node.py tools\record_run.py tools\check_bag.py tools\probe_smartcity_topics.py configs\smartcity_avoidance.json configs\smartcity_record_jetracer5.json configs\smartcity_record_jetracer5_decision.json jetson@jetracer-5:~/smartcity-f1/
+scp tools\decision_node.py tools\show_decisions.py tools\summarize_run.py tools\record_run.py tools\check_bag.py tools\probe_smartcity_topics.py configs\smartcity_avoidance.json configs\smartcity_gap.json configs\smartcity_record_jetracer5.json configs\smartcity_record_jetracer5_decision.json configs\smartcity_record_jetracer5_speed.json jetson@jetracer-5:~/smartcity-f1/
 ```
 
 ```powershell
-scp runtime\__init__.py runtime\decision_log.py runtime\obstacle_avoidance.py jetson@jetracer-5:~/smartcity-f1/runtime/
+scp runtime\__init__.py runtime\decision_log.py runtime\obstacle_avoidance.py runtime\gap_follow.py jetson@jetracer-5:~/smartcity-f1/runtime/
 ```
 
 ## Tab 2: LiDAR và motor
@@ -262,6 +268,112 @@ Lần đầu cho lái phải **kê hổng bánh**: lệnh bẻ lái tối đa (`
 source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --drive --duration 20
 ```
 
+## Chốt F1 khi xe tự lái
+
+Một lượt có đủ camera, LiDAR, quyết định và chuyển động **thật** của xe. Cần tab 2 (`slam.launch`) và tab 3 (camera) đang chạy. Đặt xe ở **điểm bắt đầu trên sa bàn**, đầu xe hướng về phía đi, sẵn sàng đi cạnh xe.
+
+Chép bản node mới (có `--countdown`) lên xe, từ PowerShell trên laptop:
+
+```powershell
+scp tools\decision_node.py jetson@jetracer-5:~/smartcity-f1/
+```
+
+Bộ ghi chỉ chạy khi `/smartcity/decision` đã có người phát, nên **node phải bật trước**, với đếm ngược dài để kịp bật bộ ghi trước khi xe chạy. Làm hai bước liền nhau, dưới 10 giây:
+
+**Tab 4**, node đếm ngược 30 giây rồi lái 60 giây:
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --drive --duration 60 --countdown 30
+```
+
+**Tab 5**, bộ ghi 90 giây (ảnh thô khoảng 18,6 MB mỗi giây, cần khoảng 1,7 GB trống: xem `df -h ~`):
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python3 record_run.py --preset smartcity_record_jetracer5_decision.json --label f1drive --duration 90
+```
+
+Phải thấy `Recording` ở tab 5 **trước khi** tab 4 đếm tới "starts in 5 s". Nếu chưa thì Ctrl+C tab 4 rồi làm lại, vì bag sẽ thiếu đoạn đầu.
+
+Ghi xong (bag 90 giây, xe chạy khoảng 60 giây trong đó), kiểm tra ở tab 5 và tóm tắt lượt chạy ở tab 4:
+
+```bash
+python check_bag.py "$(ls -t runs/*.bag | head -n1)" --topic /scan --topic /csi_cam_0/image_raw --topic /smartcity/decision --topic /cmd_vel
+```
+
+```bash
+python summarize_run.py
+```
+
+**Tab 1**, kéo về (BTC có thể khôi phục xe bất cứ lúc nào):
+
+```powershell
+scp "jetson@jetracer-5:~/smartcity-f1/runs/f1drive_*" D:\JetRacer-bags\
+```
+
+```powershell
+scp "jetson@jetracer-5:~/smartcity-f1/logs/decision_*" D:\JetRacer-bags\
+```
+
+```powershell
+$ten = (Get-ChildItem D:\JetRacer-bags\f1drive_*.bag | Sort-Object Name | Select-Object -Last 1).BaseName
+$log = (Get-ChildItem D:\JetRacer-bags\decision_*.jsonl | Sort-Object Name | Select-Object -Last 1).FullName
+.venv\Scripts\python.exe tools\check_decisions.py "D:\JetRacer-bags\$ten.bag" --log $log
+.venv\Scripts\python.exe tools\replay_bag.py "D:\JetRacer-bags\$ten.bag" --odom-topic /odom_raw --out-dir "reports\smartcity-replay\$ten"
+start "reports\smartcity-replay\$ten\replay.html"
+```
+
+Lượt này **chưa chứng minh được** "camera đi vào khối ra quyết định" (mục 8.6e): camera được ghi, nhưng quyết định hiện chỉ dùng LiDAR. Chỉ chốt phần ghi liên tục, LiDAR vào quyết định và hành vi xe khớp log.
+
+## Ghi và so sánh các lượt chạy
+
+Mỗi lượt chạy tự lái xong, tóm tắt bằng một lệnh (chép `summarize_run.py` lên xe một lần, từ PowerShell trên laptop):
+
+```powershell
+scp tools\summarize_run.py jetson@jetracer-5:~/smartcity-f1/
+```
+
+```bash
+cd ~/smartcity-f1 && python summarize_run.py
+```
+
+Dán kết quả vào [smartcity-nhat-ky-chay.md](smartcity-nhat-ky-chay.md), kèm cảnh đặt và điều bạn thấy. Có nhiều lượt thì `python summarize_run.py logs/decision_A.jsonl logs/decision_B.jsonl` in thêm bảng so sánh.
+
+## Đo tốc độ thật (trước khi tăng tốc)
+
+Tab 5 ở trên (`f1full`, có camera, 90 giây) **không dùng cho việc này**: ảnh thô tốn khoảng 18,6 MB mỗi giây. Để đo tốc độ dùng bộ ghi không camera. **Chưa hiệu chỉnh**, nên làm một lần trước:
+
+1. Dán một đoạn băng keo dài đúng **2 m** trên sàn, thẳng, thoáng, không có vật cản.
+2. Chép file lên xe, từ PowerShell trên laptop:
+
+```powershell
+scp tools\record_run.py configs\smartcity_record_jetracer5_speed.json jetson@jetracer-5:~/smartcity-f1/
+```
+
+3. **Tab 5**, ghi 30 giây (bật trước, đợi hiện `Recording`):
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python3 record_run.py --preset smartcity_record_jetracer5_speed.json --label speed --duration 30
+```
+
+4. **Tab 4**, đặt xe ở đầu đoạn 2 m, mũi xe sát vạch đầu, rồi chạy. Bấm Ctrl+C ngay khi mũi xe qua vạch cuối. Ghi lại **thời gian đồng hồ bấm tay** và **quãng đường xe thực sự đi** (nếu lệch vạch):
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --drive --duration 20
+```
+
+5. **Tab 1**, kéo bag về và đọc tốc độ (đợi tab 5 ghi xong):
+
+```powershell
+scp "jetson@jetracer-5:~/smartcity-f1/runs/speed_*" D:\JetRacer-bags\
+```
+
+```powershell
+$ten = (Get-ChildItem D:\JetRacer-bags\speed_*.bag | Sort-Object Name | Select-Object -Last 1).BaseName
+.venv\Scripts\python.exe tools\bag_speed.py "D:\JetRacer-bags\$ten.bag"
+```
+
+So tốc độ bằng thước (quãng đường chia thời gian) với tốc độ `/odom_raw`. Lệch ít thì tin `/odom_raw` cho các lượt sau, lệch nhiều thì chỉ dùng số bằng thước. Ghi cả hai vào [nhật ký](smartcity-nhat-ky-chay.md).
+
 ## Xe dừng mà không rõ vì sao
 
 Log quyết định ghi cả **vật nào đang chặn** (vị trí, kích thước). Đặt xe đúng chỗ bị lỗi, chạy bóng 15 giây (xe không chạy):
@@ -330,7 +442,7 @@ sudo poweroff
 
 Đã xong: ghi bag và phát lại trên laptop, logic né vật cản. Ngày 14/12 xe đã tự lái (`--drive`) và né được hộp hẹp. Sau khi tăng `lane_shift_m` lên 0,4 xe đã rẽ được. **Xe chưa bám làn nên chưa đi hết được sa bàn.**
 
-1. Chốt F1 trên xe (mục ở trên).
+1. ~~Chốt F1 trên xe~~ Phần ghi và đối chiếu bag xong 15/12 (475/475 khớp log). Còn: node ngưng 0,6–0,8 s khi ghi bag, camera chưa đi vào quyết định.
 2. Đo `car_half_width_m` (nửa bề rộng xe) và `car_front_m` (từ tâm xe đến mũi), điền vào `configs/smartcity_avoidance.json`. Hiện là số giả định.
 3. Kiểm hướng LiDAR và kết quả né bằng vật đặt có chủ đích ở chỗ trống.
 4. Đối chiếu `/cmd_vel` và `/odom_raw` với quãng đường đo thật trên sàn.
@@ -340,7 +452,7 @@ sudo poweroff
 
 ## Kiểm tra code trên laptop
 
-14/12: 122 passed, kiểm thử giả lập, không phải kết quả trên xe.
+14/12: 138 passed, kiểm thử giả lập, không phải kết quả trên xe.
 
 ```powershell
 .venv\Scripts\python.exe -m pytest (Get-ChildItem tests\test_smartcity_*.py, tests\test_decision_log.py).FullName -q
@@ -366,3 +478,5 @@ python -m venv .venv
 | Duyệt mask làn | [annotation-workflow.md](annotation-workflow.md) |
 | Vì sao export segmentation so xác suất | [export-validation.md](export-validation.md) |
 | Docker trên Jetson | [docker/jetson/README.md](../docker/jetson/README.md) |
+| Bàn giao ngày 16/12 (việc còn lại, thứ tự làm) | [ban-giao-16-12.md](ban-giao-16-12.md) |
+| Nhật ký chạy thử theo ngày | [smartcity-nhat-ky-chay.md](smartcity-nhat-ky-chay.md) |
