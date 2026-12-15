@@ -148,6 +148,14 @@ class NodeWiringTests(unittest.TestCase):
         self.assertEqual((code, metas[0]["logic"]), (0, "gap_follow"))
         self.assertIn("go_distance_m", metas[0]["config"])
 
+    def test_countdown_is_limited_and_waits_that_long(self):
+        for value in ("2", "61"):
+            code, published, commands, metas = run_node(["--drive", "--duration", "10", "--countdown", value])
+            self.assertEqual((code, published, metas), (1, [], []))
+        code, published, commands, metas = run_node(["--drive", "--duration", "10", "--countdown", "20"])
+        self.assertEqual(code, 0)
+        self.assertIn("/smartcity/decision", published)  # advertised before the wait, so a recorder can see it
+
     def test_drive_mode_needs_a_short_duration(self):
         for arguments in (["--drive"], ["--drive", "--duration", "301"], ["--drive", "--duration", "0"]):
             code, published, commands, metas = run_node(arguments)

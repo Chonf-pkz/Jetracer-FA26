@@ -51,6 +51,10 @@ def format_record(record, seconds):
             decision["linear"], decision["angular"]))
         lines.append("    trong toi da: truoc {:4.2f} m, phia trai {:4.2f} m, phia phai {:4.2f} m".format(
             free["center"], free["left"], free["right"]))
+        profile = decision.get("profile_m")
+        if profile:
+            lines.append("    trong theo huong (do, + la trai): " + "  ".join(
+                "{:+d}:{:.2f}".format(h, profile[str(h)]) for h in range(90, -91, -15) if str(h) in profile))
         return lines
     blockers = decision.get("blockers")
     for key, name in NAMES:

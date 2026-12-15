@@ -78,6 +78,16 @@ class GapTests(unittest.TestCase):
         text = "\n".join(show_decisions.format_record({"decision": decision}, 0.0))
         self.assertIn("huong chon", text)
 
+    def test_profile_shows_which_headings_are_blocked(self):
+        decision = self.decide(self.barrier(0.7, -1.2, 0.2))
+        profile = decision["profile_m"]
+        self.assertLess(profile["0"], 0.8)
+        self.assertLess(profile["-30"], 0.8)
+        self.assertEqual(profile["30"], self.follower.config["look_ahead_m"])
+        text = "\n".join(show_decisions.format_record({"decision": decision}, 0.0))
+        self.assertIn("+30:2.00", text)
+        self.assertIn("-30:", text)
+
     def test_config_is_checked(self):
         with self.assertRaises(ValueError):
             gap_follow.validate_config({"surprise": 1})

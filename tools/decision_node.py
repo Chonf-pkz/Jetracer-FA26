@@ -42,6 +42,7 @@ WATCHDOG_HZ = 10
 DRIVE_TOPIC = "/cmd_vel"
 MAX_DRIVE_S = 300.0  # the longest timed run in the rules; a self-driving run always ends by itself
 COUNTDOWN_S = 3
+MAX_COUNTDOWN_S = 60  # long enough to start the recorder after this node, before the car moves
 
 
 class Decider(object):
@@ -120,6 +121,9 @@ def parse_args(argv):
     parser.add_argument("--drive", action="store_true",
                         help="SEND DRIVE COMMANDS: the car moves. Needs --duration (at most {:.0f} s)".format(
                             MAX_DRIVE_S))
+    parser.add_argument("--countdown", type=int, default=COUNTDOWN_S,
+                        help="seconds to wait before the car moves, {}..{} (default {}); use a long one to "
+                             "start the recorder after this node".format(COUNTDOWN_S, MAX_COUNTDOWN_S, COUNTDOWN_S))
     return parser.parse_args(argv)
 
 
@@ -135,6 +139,10 @@ def main(argv=None):
     if args.drive and not (args.duration and 0 < args.duration <= MAX_DRIVE_S):
         print("Refused: --drive needs --duration between 0 and {:.0f} seconds".format(MAX_DRIVE_S), file=sys.stderr)
         return 1
+    if not COUNTDOWN_S <= args.countdown <= MAX_COUNTDOWN_S:
+        print("Refused: --countdown must be between {} and {} seconds".format(COUNTDOWN_S, MAX_COUNTDOWN_S),
+              file=sys.stderr)
+        return 1
     mode = "drive" if args.drive else "shadow, no drive command"
     sides = (args.only_side,) if args.only_side else ("left", "right")
     logic = "gap_follow" if args.gap else "obstacle_avoidance"
@@ -145,7 +153,7 @@ def main(argv=None):
             os.makedirs(args.log_dir)
         started = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         log_path = os.path.join(args.log_dir, "decision_{}.jsonl".format(started))
-        log = DecisionLog(log_path)
+        log = DecisionLog(log_path, asynchronous=True)  # a busy disk must not stall the driving loop
     except (ValueError, IOError, OSError) as exc:
         print("Refused: {}".format(exc), file=sys.stderr)
         return 1
@@ -173,8 +181,9 @@ def main(argv=None):
             command_publisher.publish(command)
 
         try:
-            for left in range(COUNTDOWN_S, 0, -1):
-                print("DRIVE mode: the car starts in {} s (Ctrl+C to cancel)".format(left))
+            for left in range(args.countdown, 0, -1):
+                if left <= COUNTDOWN_S or left % 5 == 0:
+                    print("DRIVE mode: the car starts in {} s (Ctrl+C to cancel)".format(left))
                 rospy.sleep(1.0)
         except rospy.ROSInterruptException:
             log.close()

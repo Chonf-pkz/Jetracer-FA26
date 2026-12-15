@@ -119,6 +119,8 @@ class GapFollower(object):
         return {
             "state": state, "reason": reason, "linear": linear, "angular": angular,
             "heading_deg": heading,
+            # Clear distance per heading (degrees, + is left), so a log shows which directions were blocked.
+            "profile_m": dict((str(int(round(h))), round(free[h], 2)) for h in free),
             "free_m": {
                 "left": round(max([free[h] for h in free if h > 0] or [0.0]), 3),
                 "center": round(free[0.0], 3),
