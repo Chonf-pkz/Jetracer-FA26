@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "description": "For measuring speed and braking while decision_node.py drives: no camera and no /smartcity/decision (the recorder starts before the node, and that topic only exists once the node runs; the decision log is in logs/). A run is small.",
+  "topics": [
+    "/scan",
+    "/tf",
+    "/odom",
+    "/odom_raw",
+    "/cmd_vel",
+    "/motor/lset",
+    "/motor/rset",
+    "/motor/lvel",
+    "/motor/rvel"
+  ],
+  "allow_idle": [
+    "/cmd_vel"
+  ],
+  "provenance": "Topic names come from the decision preset (all seen on jetracer-5, drive2 bag, 2026-12-13). No expected_mb_per_s: the rate of this set has not been measured."
+}
