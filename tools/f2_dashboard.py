@@ -6,6 +6,7 @@ from __future__ import division, print_function
 import argparse
 import base64
 import binascii
+import hashlib
 import io
 import json
 import math
@@ -13,6 +14,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 
 try:
     from BaseHTTPServer import BaseHTTPRequestHandler, HTTPServer
@@ -34,6 +36,32 @@ from runtime.smartcity_saved_map import (
     ScanMatcher, compose, load_registration, load_saved_map, make_saved_map, read_json,
     registration, scan_returns, wrap,
 )
+
+LIVE_MAP_MAX_AGE_S = 6.0
+wall_time = getattr(time, "monotonic", time.time)
+
+
+def live_map_id(run, slam_uri):
+    if not run or not slam_uri:
+        return None
+    return "live-" + hashlib.sha256(json.dumps([run, slam_uri]).encode("utf-8")).hexdigest()
+
+
+def f3_live_state(sample, map_id, rev, snapshot, now_ros, now_wall, get_pose):
+    result = {"map_id": map_id, "grid": None, "map_status": "waiting", "pose": None}
+    if sample is None or map_id is None or sample[0] != map_id:
+        return result
+    _, grid, stamp, received = sample
+    stamp_age = now_ros - stamp
+    fresh = (stamp > 0 and -0.3 <= stamp_age <= LIVE_MAP_MAX_AGE_S and
+             0 <= now_wall - received <= LIVE_MAP_MAX_AGE_S)
+    result["map_status"] = "fresh" if fresh else "stale"
+    if snapshot != map_id or rev != str(grid["rev"]):
+        result["grid"] = grid
+    position = get_pose()
+    if position is not None and all(_is_number(value) for value in position):
+        result["pose"] = position
+    return result
 
 
 def atomic_json(path, value):
@@ -128,7 +156,7 @@ def main():
     rospy.init_node("smartcity_f2_viewer", anonymous=True)
     listener = tf.TransformListener()
     master = rosgraph.Master(rospy.get_name())
-    state = {"map": None, "revision": 0, "origin": None, "marks": [], "run": None, "source": None,
+    state = {"map": None, "f3_map": None, "revision": 0, "origin": None, "marks": [], "run": None, "source": None,
              "scan": None, "saved": None, "alignment": None}
     log_dir = os.path.join(ROOT, "logs")
     if not os.path.isdir(log_dir):
@@ -138,13 +166,34 @@ def main():
     lane_path = os.path.join(log_dir, "f2_lane_layer.json")
     live_route_path = os.path.join(log_dir, "f2_route.json")
     token = binascii.hexlify(os.urandom(24)).decode("ascii")
+    f3_template = os.path.join(HERE, "f3_scenario.html")
+    f3_page = None
+    if os.path.isfile(f3_template):
+        with io.open(f3_template, encoding="utf-8") as stream:
+            f3_page = stream.read().replace("__F3_RECORDING__", '{"live":true}').encode("utf-8")
     with io.open(os.path.join(HERE, "f2_map.html"), encoding="utf-8") as stream:
-        page = stream.read().replace("__F2_TOKEN__", token).encode("utf-8")
+        f3_link = u'<p class="f3-link"><a href="/f3">Xem xe trực tiếp trong F3</a></p>' if f3_page else ""
+        page = stream.read().replace("__F2_TOKEN__", token).replace("__F3_LINK__", f3_link).encode("utf-8")
+
+    def session():
+        return rospy.get_param("/run_id", ""), master.lookupNode("/slam_gmapping")
+
+    def current_map_id():
+        try:
+            return live_map_id(*session())
+        except (rosgraph.MasterError, socket.error):
+            return None
 
     def update_map(msg):
         if msg.header.frame_id.lstrip("/") == "map":
+            received = wall_time()
             state["revision"] += 1
-            state["map"] = grid_from_message(msg, state["revision"])
+            current = grid_from_message(msg, state["revision"])
+            state["map"] = current
+            if f3_page:
+                map_id = current_map_id()
+                state["f3_map"] = ((map_id, current[0], msg.header.stamp.to_sec(), received)
+                                   if map_id and current else None)
 
     subscriber = rospy.Subscriber("/map", OccupancyGrid, update_map, queue_size=1)
 
@@ -158,9 +207,6 @@ def main():
             return live_pose(listener, rospy)
         except tf.Exception:
             return None
-
-    def session():
-        return rospy.get_param("/run_id", ""), master.lookupNode("/slam_gmapping")
 
     def align(seed, live_position, run, source):
         scan = state["scan"]
@@ -213,6 +259,14 @@ def main():
             url = urlsplit(self.path)
             if url.path == "/":
                 self.respond(page, content_type="text/html; charset=utf-8")
+            elif url.path == "/f3" and f3_page:
+                self.respond(f3_page, content_type="text/html; charset=utf-8")
+            elif url.path == "/f3/live" and f3_page:
+                query = parse_qs(url.query)
+                map_id = current_map_id()
+                self.respond(f3_live_state(state["f3_map"], map_id, query.get("rev", [""])[0],
+                                           query.get("map_id", [""])[0], rospy.Time.now().to_sec(),
+                                           wall_time(), pose))
             elif url.path == "/state":
                 current = state["map"]
                 rev = parse_qs(url.query).get("rev", [""])[0]

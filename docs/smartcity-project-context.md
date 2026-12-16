@@ -110,9 +110,13 @@ Cách chạy: `docs/bat-dau.md`. Bằng chứng: `benchmark/smartcity-f1/jetrace
 - **Đã kiểm thử tích hợp trên PC:** dashboard với ROS giả lập lưu và đọc lại cùng tuyến, khớp pose trong phiên mới, nạp lớp vạch đúng mã bản đồ và bỏ pose căn cũ khi đổi phiên lần nữa. Bộ Smartcity và DecisionLog trong workspace đạt 181 test.
 - **Chờ xe:** đồng bộ bản cuối lên Jetson, đo sai số thật tại các mốc, thử đổi phiên ROS và dùng lại tuyến, khảo sát vạch làn, thử dừng/né và đo tốc độ cùng quãng dừng. Việc dùng bản đồ lưu sẵn khi thi vẫn chờ xác nhận từ BTC. [Cách dùng và checklist F2](smartcity-f2.md)
 
-### F3 — Dashboard hiển thị và thiết kế kịch bản (chưa bắt đầu)
+### F3 — Dashboard 2D và thiết kế kịch bản (đã triển khai trên PC)
 
-Bản đồ 2D từ trên xuống, vị trí xe ước lượng, kéo thả vật cản và biển báo, lưu kịch bản; phát lại lượt chạy. Phụ thuộc F1.3 và F2. Bản 3D chỉ làm sau, dùng cùng tọa độ 2D.
+- `tools/build_f3_dashboard.py` tạo trang chạy trên PC từ bản đồ F2 và quỹ đạo thật. Có thanh phát lại, đặt/kéo và chỉnh kích thước vật cản, đặt/xoay biển, tạo đoạn một/hai chiều, đảo hướng và lưu/nạp JSON cùng bản đồ. Khi có CSV khớp lượt, dùng timestamp trong bag và yaw của SLAM.
+- Kịch bản giữ nguyên frame `map`, đơn vị mét và mã định danh bản đồ. Đối tượng do người dùng đặt hiển thị riêng với các vật đã quan sát bằng LiDAR. F3 dùng để chuẩn bị và đối chiếu bài thử.
+- **Đã kiểm tra trên PC:** dựng trang có 669 pose với thời gian trong bag, tua từ 0,22 tới 66,96 giây, đặt/kéo đối tượng, đảo chiều lưu thông, xuất và nạp lại bố trí ba đối tượng. Đã thử URL F3 và các cảnh báo mất lưới, TF, kết nối và tự phục hồi bằng ROS giả lập. Bộ Smartcity và DecisionLog đạt 183 test.
+- **Trực tiếp từ F2:** bảng `/f3` đọc lưới LiDAR và TF `map → base_footprint` qua cùng tunnel SSH của F2. Tách trạng thái lưới cũ, mất TF và mất kết nối. Giữ lưới cuối khi gián đoạn và ẩn dấu xe nếu mất TF hoặc kết nối. Mã phiên ROS và tiến trình SLAM ngăn dùng vị trí mới với bản đồ phiên trước.
+- **Chờ xe:** đối chiếu hướng và vị trí giữa F2/F3 trên sa bàn, thử mất kết nối và khởi động lại ROS. [Cách dùng và checklist F3](smartcity-f3.md)
 
 ### F4 — Mô phỏng hình học xe (chưa bắt đầu)
 
@@ -202,6 +206,6 @@ Lệnh chạy kiểm thử và xem bag: xem `docs/bat-dau.md`.
 - Không bịa dữ liệu, số đo, topic, tần suất hay frame ID. Không coi kết quả kiểm thử giả lập là kết quả trên xe. Thiếu xe hoặc dữ liệu thì làm phần tĩnh và kiểm thử giả lập, rồi đánh dấu "chưa xác minh".
 - Không đổi pipeline Speed Track, notebook đang chạy, driver, package trên Jetson hay cài đặt của BTC. Không phát lệnh motor/servo từ công cụ ghi dữ liệu. Không tự thêm encoder hoặc IMU vào giả định.
 - Không giả định ROS 1 hay 2 ngoài những gì đã đo (hiện đã đo: ROS 1 Melodic trên `jetracer-5`). Không đoán thông số từ tên sản phẩm.
-- Không tự chuyển sang bước sau khi bước hiện tại chưa chốt (F1.1 → F1.2 → ... → F2–F4).
+- Chốt từng bước trước khi dùng trên xe. Ngày 16/12, người dùng yêu cầu xây F3 offline trong thời gian chờ xe để kiểm chứng F2.
 - Lệnh ROS chạy trên Jetson, không chạy trên laptop. Không commit nếu người dùng chưa yêu cầu.
 - Công cụ chạy trên xe phải tương thích Python 3.6 (`record_run.py`, `probe_smartcity_topics.py`) và `check_bag.py` còn phải tương thích Python 2.7. Công cụ chạy trên laptop (`replay_bag.py`) dùng Python 3.12 của `.venv`.

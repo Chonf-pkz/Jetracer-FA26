@@ -8,6 +8,7 @@
 :root{font-family:system-ui,sans-serif;color:#173038;background:#eef2f1;--line:#d0dad7;--navy:#15383d}
 *{box-sizing:border-box}body{margin:0}header{background:var(--navy);color:white;padding:24px max(24px,calc((100vw - 1320px)/2))}
 h1{font-size:26px;margin:0 0 6px}header p{margin:0;color:#c1d5d3}.shell{max-width:1320px;margin:auto;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:18px}
+header .f3-link{margin-top:8px}header .f3-link a{color:#d8e7e5}
 section,aside{background:white;border:1px solid var(--line);border-radius:13px;padding:16px;min-width:0}
 .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.mapbox{background:#e1e7e9;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
 canvas{display:block;max-width:100%;height:auto;max-height:min(62vh,650px);cursor:crosshair;touch-action:manipulation}.legend{display:flex;gap:15px;flex-wrap:wrap;margin:13px 0 0;color:#486062;font-size:13px}
@@ -22,7 +23,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:right;
 </style>
 </head>
 <body>
-<header><h1>Smartcity F2</h1><p>Bản đồ LiDAR, vị trí xe và tuyến theo điểm</p></header>
+<header><h1>Smartcity F2</h1><p>Bản đồ LiDAR, vị trí xe và tuyến theo điểm</p>__F3_LINK__</header>
 <main class="shell">
   <section>
     <div class="toolbar">

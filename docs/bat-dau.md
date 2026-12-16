@@ -37,6 +37,10 @@ Trong JupyterLab:
 
 ## Khởi động bằng notebook
 
+Để xem bản đồ trực tiếp, vẽ tuyến và đo sai số theo mốc, dùng [notebook Smartcity F2](smartcity-f2.md).
+
+Khi có xe, chạy các bài trong [checklist thử F2](smartcity-f2.md#checklist-thử-trên-sa-bàn). [F3](smartcity-f3.md) hỗ trợ dựng kịch bản từ bag trên laptop và theo dõi vị trí xe qua bảng F2.
+
 Chép notebook và công cụ điều khiển vào thư mục Smartcity đã có trên xe.
 
 ```powershell
