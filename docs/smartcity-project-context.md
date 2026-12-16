@@ -1,4 +1,4 @@
-# Ngữ cảnh dự án JetRacer FA26 — Smart City (cập nhật 14/12/2026)
+# Ngữ cảnh dự án JetRacer FA26 — Smart City (cập nhật 16/12/2026)
 
 
 Mở máy để làm tiếp: [bat-dau.md](bat-dau.md).
@@ -98,9 +98,15 @@ Các việc chưa xong của F1:
 
 Cách chạy: `docs/bat-dau.md`. Bằng chứng: `benchmark/smartcity-f1/jetracer-5-20261213/`. Bag nằm ở `D:\JetRacer-bags` (ngoài repo) và trên xe.
 
-### F2 — Dựng bản đồ sa bàn và ước lượng vị trí (chưa bắt đầu)
+### F2 — Bản đồ sa bàn và định vị (đã triển khai code, chờ thử tại sân)
 
-Ý tưởng: camera tìm vạch làn, chiếu xuống mặt đường (đã có tiền đề hiệu chỉnh bàn cờ ở `runtime/camera_alignment.py`), LiDAR 2D hỗ trợ định vị; bản đồ nền một sa bàn cố định, biển báo và vật cản theo từng kịch bản. Rủi ro đã biết: odometry nghi ngờ; LiDAR 2D không thấy vạch sơn hay vật thấp dưới mặt phẳng quét; chưa có kích thước thật của sa bàn; **chưa rõ bản đồ lưu sẵn có hợp lệ không** theo 8.6d (cần hỏi BTC).
+- **Đã dùng trên xe-5:** xem bản đồ và pose SLAM trực tiếp, lưu tuyến theo điểm, chạy LiDAR tự né và cấu hình ga qua notebook. Các log theo tuyến xác nhận xe đã tiến đến waypoint và chuyển đoạn. Một số lượt dừng ở `route_blocked` hoặc `route_behind_car`. Bảng F2 đã có chức năng ghi mốc và tính sai số X/Y, chờ lượt đo mốc trên sa bàn.
+- **Đã kiểm tra từ dữ liệu đã ghi:** dựng bản đồ LiDAR từ 537 scan của bag ngày 16/12, độ phân giải 5 cm, 669 pose cho phát lại. Chênh lệch cực đại giữa quỹ đạo SLAM và odometry sau căn gốc khoảng 0,80 m. Số này đo độ khác nhau giữa hai phép ước lượng. Sai số ngoài sa bàn cần số đo mốc thật.
+- **Bản mới trên PC:** notebook mặc định theo hướng và quãng tiến từng đoạn, dùng LiDAR chọn lối vòng. Tuyến có thể bắt đầu từ vị trí hiện tại và không dùng lệch tâm nét vẽ làm điều kiện dừng. Đã kiểm thử với tọa độ của lượt mắc ở góc cua. Cần đồng bộ lên xe-5 khi online, rồi làm các bài thử trong [checklist F2](smartcity-f2.md#checklist-thử-trên-sa-bàn). Mức 0,80 m/s đã có bằng chứng về lệnh trong phát lại và mô phỏng. Tốc độ thực, quãng dừng và khả năng né trên sa bàn cần đo thêm.
+- **Đã triển khai trên PC:** `tools/f2_lane_map.py` sửa méo, hiệu chuẩn ảnh xuống mặt sàn bằng các mốc đo, dùng TF cùng thời điểm ảnh và cộng quan sát thành lớp vạch. Lớp này chỉ nạp trên đúng bản đồ đã dùng khi ghép. Đã thử trọn luồng với rosbag giả lập và kiểm tra từ chối sai bản đồ. Còn cần ảnh caro, mốc đo và bag camera thực nghiệm trên xe.
+- **Đã triển khai trên PC:** bảng F2 lưu lưới và tuyến với mã bản đồ chung. Sau khi khởi động lại, chọn mốc và hướng gần đúng, khớp scan LiDAR quanh mốc rồi dùng TF trong phiên mới đã quy đổi sang hệ bản đồ lưu. Bộ điều khiển kiểm tra đăng ký khớp đúng bản đồ và phiên ROS. Mô phỏng kiểm tra pose khớp, hành lang mơ hồ và việc từ chối phiên cũ. Trong kiểm tra 10 scan của bag đã dùng dựng bản đồ, chênh lệch cực đại so với TF ghi trong bag là 10,6 cm và 3,88°. Đây là đối chiếu cùng nguồn, chưa đo độ chính xác ngoài sa bàn.
+- **Đã kiểm thử tích hợp trên PC:** dashboard với ROS giả lập lưu và đọc lại cùng tuyến, khớp pose trong phiên mới, nạp lớp vạch đúng mã bản đồ và bỏ pose căn cũ khi đổi phiên lần nữa. Bộ Smartcity và DecisionLog trong workspace đạt 181 test.
+- **Chờ xe:** đồng bộ bản cuối lên Jetson, đo sai số thật tại các mốc, thử đổi phiên ROS và dùng lại tuyến, khảo sát vạch làn, thử dừng/né và đo tốc độ cùng quãng dừng. Việc dùng bản đồ lưu sẵn khi thi vẫn chờ xác nhận từ BTC. [Cách dùng và checklist F2](smartcity-f2.md)
 
 ### F3 — Dashboard hiển thị và thiết kế kịch bản (chưa bắt đầu)
 

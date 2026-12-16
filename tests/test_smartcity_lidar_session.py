@@ -1,0 +1,172 @@
+import json
+import subprocess
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.fixture
+def session(tmp_path, monkeypatch):
+    from tools.lidar_session import LidarSession
+
+    (tmp_path / "decision_node.py").touch()
+    ws = tmp_path / "catkin_ws"
+    (ws / "devel").mkdir(parents=True)
+    (ws / "devel" / "setup.bash").touch()
+    session = LidarSession(tmp_path, ws)
+    monkeypatch.setattr(session, "_query", Mock(return_value=""))
+    monkeypatch.setattr(session, "_start", Mock(return_value=Mock(poll=Mock(return_value=None))))
+    return session
+
+
+def test_started_stack_uses_only_slam_once(session):
+    session.start_ros()
+    session.start_ros()
+    session._start.assert_called_once_with("slam", ["roslaunch", "jetracer", "slam.launch"])
+
+
+def test_reuses_running_stack_and_refuses_partial_stack_with_camera(session):
+    session._query.return_value = "/rosout\n/csi_cam_0\n/rplidarNode\n/jetracer\n"
+    assert session.start_ros() == "existing"
+    session._query.return_value = "/rosout\n/csi_cam_0\n"
+    with pytest.raises(RuntimeError, match="csi_cam_0"):
+        session.start_ros()
+    session._start.assert_not_called()
+
+
+def test_drive_requires_live_scan_and_no_other_controller(session):
+    def query(args, **kwargs):
+        if args[:2] == ["rosnode", "list"]:
+            return "/jetracer\n/rplidarNode\n"
+        if args[:2] == ["rostopic", "echo"]:
+            raise subprocess.TimeoutExpired(args, 5)
+        return "Type: geometry_msgs/Twist\nPublishers: None\nSubscribers:\n * /jetracer\n"
+
+    session._query.side_effect = query
+    with pytest.raises(RuntimeError, match="/scan"):
+        session.start_decision(drive=True, duration=8)
+    session._start.assert_not_called()
+
+    session._query.side_effect = None
+    session._query.return_value = "/jetracer\n/rplidarNode\n/smartcity_decision\n"
+    with pytest.raises(RuntimeError, match="smartcity_decision"):
+        session.start_decision(drive=True, duration=8)
+    session._start.assert_not_called()
+
+
+def test_shadow_never_passes_drive_and_drive_is_time_limited(session):
+    def query(args):
+        if args[:2] == ["rosnode", "list"]:
+            return "/jetracer\n/rplidarNode\n"
+        if args[:2] == ["rostopic", "info"]:
+            return "Publishers: None\n"
+        return "stamp:\n  secs: 42"
+
+    session._query.side_effect = query
+    session.start_decision(duration=8)
+    argv = ["/usr/bin/python", str(session.node), "--gap", "--duration", "8"]
+    session._start.assert_called_once_with("decision", argv)
+    session.decision.poll.return_value = 0
+    session.start_decision(drive=True, duration=8)
+    session._start.assert_called_with("decision", argv + ["--drive"])
+
+
+def test_drive_replaces_only_notebook_shadow_and_reports_mode(session, monkeypatch):
+    def query(args):
+        if args[:2] == ["rosnode", "list"]:
+            return "/jetracer\n/rplidarNode\n"
+        if args[:2] == ["rostopic", "info"]:
+            return "Publishers: None\n"
+        return "stamp:\n  secs: 42"
+
+    session._query.side_effect = query
+    session.start_decision(duration=60)
+    shadow = session.decision
+    stop = Mock()
+    monkeypatch.setattr(session, "_stop", stop)
+    assert "Quan sát" in session.status()
+
+    session.start_decision(drive=True, duration=8)
+    stop.assert_called_once_with(shadow)
+    assert "Tự lái" in session.status()
+    with pytest.raises(RuntimeError, match="Tự lái"):
+        session.start_decision(drive=True, duration=8)
+    assert session._start.call_count == 2
+
+
+def test_speed_controls_write_a_run_config_without_changing_calibration(session):
+    base = session.root / "smartcity_gap.json"
+    original = {"cruise_speed": 0.20, "slow_speed": 0.20, "lidar_yaw_deg": 180}
+    base.write_text(json.dumps(original), encoding="utf-8")
+    assert session.gap_speeds() == (0.20, 0.20)
+    session._query.return_value = "stamp:\n  secs: 42"
+
+    session.start_decision(duration=8, speeds=(0.16, 0.12))
+    argv = session._start.call_args.args[1]
+    assert argv[-2] == "--config"
+    values = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
+    assert values == {"cruise_speed": 0.16, "slow_speed": 0.12, "lidar_yaw_deg": 180}
+    assert json.loads(base.read_text(encoding="utf-8")) == original
+
+
+def test_notebook_preserves_route_stop_and_refusal_after_exit(session):
+    log = session.root / "decision.log"
+    session.logs["decision"] = log
+    session.decision = Mock(poll=Mock(return_value=0))
+    log.write_text("stop         route_complete  free=-\nStopped. Log: decision.jsonl\n", encoding="utf-8")
+    assert "Xe đã đến đích." in session.decision_status()
+    session.decision.poll.return_value = 1
+    log.write_text("Refused: route_start_mismatch: 3.56 m from the first point\n", encoding="utf-8")
+    status = session.decision_status()
+    assert "Xe ở xa điểm đầu" in status
+    assert "3.56 m" in status
+
+
+def test_080_drive_without_braking_file_uses_adaptive_trial(session):
+    base = session.root / "smartcity_gap.json"
+    base.write_text('{"cruise_speed": 0.20, "slow_speed": 0.15}', encoding="utf-8")
+    session._query.side_effect = lambda args: {
+        "list": "/jetracer\n/rplidarNode",
+        "echo": "stamp:\n  secs: 42",
+        "info": "Publishers: None\n",
+    }[args[1]]
+    with pytest.raises(ValueError, match="Ga thích ứng"):
+        session.start_decision(drive=True, speeds=(0.80, 0.15))
+    session._start.assert_not_called()
+    session.start_decision(drive=True, speeds=(0.80, 0.15), adaptive_speed=True)
+    argv = session._start.call_args.args[1]
+    assert "--drive" in argv and "--adaptive-speed" in argv and "--braking-profile" not in argv
+    assert json.loads(Path(argv[-1]).read_text(encoding="utf-8"))["cruise_speed"] == 0.80
+
+
+def test_notebook_uses_direction_mode_for_the_saved_route(session):
+    path = session.root / "logs" / "f2_route.json"
+    path.parent.mkdir()
+    path.touch()
+    session._query.return_value = "stamp:\n  secs: 42"
+    session.start_decision(route=True)
+    argv = session._start.call_args.args[1]
+    assert argv[-3:] == ["--route-file", str(path), "--route-direction"]
+
+
+def test_relocalized_route_passes_the_saved_map_and_registration(session):
+    logs = session.root / "logs"
+    logs.mkdir()
+    saved_map = logs / "f2_saved_map.json"
+    registration = logs / "f2_registration.json"
+    saved_map.touch()
+    session._query.return_value = "stamp:\n  secs: 42"
+    with pytest.raises(RuntimeError, match="định vị lại"):
+        session.start_decision(saved_route=True)
+    registration.touch()
+    session.start_decision(saved_route=True)
+    argv = session._start.call_args.args[1]
+    assert argv[-5:] == ["--saved-map", str(saved_map), "--registration", str(registration), "--route-direction"]
+
+
+@pytest.mark.parametrize("speeds", [(0.15, 0.20), (0.81, 0.15), (0.15, 0.0), (float("nan"), 0.12)])
+def test_invalid_speeds_refused_before_starting_a_node(session, speeds):
+    with pytest.raises(ValueError, match="tốc độ"):
+        session.start_decision(drive=True, duration=8, speeds=speeds)
+    session._start.assert_not_called()

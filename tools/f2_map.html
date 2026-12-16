@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smartcity F2 · Bản đồ và tuyến</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#173038;background:#eef2f1;--line:#d0dad7;--navy:#15383d}
+*{box-sizing:border-box}body{margin:0}header{background:var(--navy);color:white;padding:24px max(24px,calc((100vw - 1320px)/2))}
+h1{font-size:26px;margin:0 0 6px}header p{margin:0;color:#c1d5d3}.shell{max-width:1320px;margin:auto;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:18px}
+section,aside{background:white;border:1px solid var(--line);border-radius:13px;padding:16px;min-width:0}
+.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.mapbox{background:#e1e7e9;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
+canvas{display:block;max-width:100%;height:auto;max-height:min(62vh,650px);cursor:crosshair;touch-action:manipulation}.legend{display:flex;gap:15px;flex-wrap:wrap;margin:13px 0 0;color:#486062;font-size:13px}
+.legend b{display:inline-block;width:12px;height:12px;margin-right:5px;vertical-align:middle;border:1px solid #8a9b9b}
+button,select,input{font:inherit;border:1px solid #a9bfbb;border-radius:6px;padding:8px 10px;background:white;color:#15383d}
+button{cursor:pointer}button:hover{background:#eef6f4}button.primary{background:#146c61;color:white;border-color:#146c61}button:disabled{cursor:default;opacity:.48}
+h2{font-size:16px;margin:0 0 8px}p{font-size:14px;line-height:1.45}.actions{display:flex;gap:8px;flex-wrap:wrap}
+hr{border:0;border-top:1px solid var(--line);margin:20px 0}.measure{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:9px 0}
+input{width:100%;margin-top:4px}.status{min-height:42px;color:#385558;white-space:pre-line}#feedback{color:#9a4b27;min-height:25px}#points{max-height:130px;overflow:auto;font:13px ui-monospace,monospace;color:#325754;margin:9px 0}
+table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:right;padding:5px;border-bottom:1px solid #e3e9e7}
+@media(max-width:850px){.shell{grid-template-columns:1fr;padding:12px}}
+</style>
+</head>
+<body>
+<header><h1>Smartcity F2</h1><p>Bản đồ LiDAR, vị trí xe và tuyến theo điểm</p></header>
+<main class="shell">
+  <section>
+    <div class="toolbar">
+      <label for="source">Bản đồ</label>
+      <select id="source"><option value="live">Trực tiếp từ xe</option><option value="saved">Bản đồ đã lưu</option><option value="recorded">Lượt đã ghi</option></select>
+      <span id="pose">Đang đợi ROS…</span>
+    </div>
+    <div class="mapbox"><canvas id="map" width="780" height="480" aria-label="Bản đồ LiDAR tương tác"></canvas></div>
+    <div class="legend">
+      <span><b style="background:#243844"></b>Vật cản</span><span><b style="background:#fbf9ef"></b>Trống</span>
+      <span><b style="background:#d7e0e1"></b>Chưa quan sát</span><span><b style="background:#08a48b"></b>Xe</span>
+      <span><b style="background:#b76432"></b>Tuyến</span><span><b style="background:#8547bc"></b>Vạch camera</span>
+    </div>
+    <p id="feedback" role="status" aria-live="polite"></p>
+  </section>
+  <aside>
+    <h2>Vẽ tuyến</h2>
+    <p>Lấy vị trí xe làm điểm đầu. Bấm vào các ô trống để thêm điểm theo thứ tự.</p>
+    <div class="actions"><button id="start">Lấy vị trí xe</button><button id="undo">Bỏ điểm cuối</button></div>
+    <ol id="points"></ol>
+    <div class="actions"><button id="save" class="primary" disabled>Lưu tuyến</button>
+      <button id="save-map" disabled>Lưu bản đồ và tuyến</button></div>
+    <hr>
+    <h2>Định vị lại</h2>
+    <button id="relocalize" disabled>Chọn mốc và hướng xe</button>
+    <hr>
+    <h2>Kiểm tra mốc đo thật</h2>
+    <p>Khi xe đứng yên tại mốc đầu, đặt gốc. Trục X hướng về trước, Y hướng về trái. Ở mỗi mốc sau, nhập tọa độ đã đo bằng thước.</p>
+    <button id="origin">Đặt gốc đo</button>
+    <div class="measure">
+      <label>X (m)<input id="x" type="number" step="0.01"></label>
+      <label>Y (m)<input id="y" type="number" step="0.01"></label>
+    </div>
+    <button id="mark">Ghi mốc</button>
+    <table><thead><tr><th>X đo</th><th>Y đo</th><th>Sai số (m)</th></tr></thead><tbody id="marks"></tbody></table>
+  </aside>
+</main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const token = "__F2_TOKEN__";
+const canvas = byId("map"), ctx = canvas.getContext("2d");
+let grid = null, recorded = null, pose = null, points = [], rev = "", source = "live";
+let saved = null, savedPose = null, seed = null, choosingSeed = false, matching = false, hasSavedMap = false;
+let cached = null, cachedGrid = null, history = [];
+const feedback = text => { byId("feedback").textContent = text; };
+
+function pixels(map, point) {
+  const [ox, oy, yaw] = map.origin, dx = point[0] - ox, dy = point[1] - oy;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [(c*dx+s*dy)/map.resolution, map.height-(-s*dx+c*dy)/map.resolution];
+}
+function pointAt(map, px, py) {
+  const [ox, oy, yaw] = map.origin, x = px*map.resolution, y = (map.height-py)*map.resolution;
+  return [ox+Math.cos(yaw)*x-Math.sin(yaw)*y, oy+Math.sin(yaw)*x+Math.cos(yaw)*y];
+}
+function buildImage(map) {
+  const layer = document.createElement("canvas");
+  layer.width=map.width; layer.height=map.height;
+  const dest=layer.getContext("2d"), bitmap=dest.createImageData(map.width,map.height);
+  const data=atob(map.cells);
+  const palette = [[36,56,68],[251,249,239],[215,224,225]];
+  for (let y=0;y<map.height;y++) for(let x=0;x<map.width;x++) {
+    const b=data.charCodeAt((map.height-1-y)*map.width+x);
+    const color=palette[b===255?2:b>35?0:1], i=(y*map.width+x)*4;
+    bitmap.data[i]=color[0]; bitmap.data[i+1]=color[1]; bitmap.data[i+2]=color[2]; bitmap.data[i+3]=255;
+  }
+  dest.putImageData(bitmap,0,0);
+  return layer;
+}
+function paint() {
+  const m=source==="live" ? grid : source==="saved" ? saved && saved.grid : recorded && recorded.grid;
+  if (!m) { ctx.clearRect(0,0,canvas.width,canvas.height); return; }
+  const scale=Math.min(1000/m.width,650/m.height);
+  canvas.width=Math.max(1,Math.round(m.width*scale)); canvas.height=Math.max(1,Math.round(m.height*scale));
+  const sx=canvas.width/m.width, sy=canvas.height/m.height;
+  const projected=p=>{const xy=pixels(m,p);return [xy[0]*sx,xy[1]*sy];};
+  if (cachedGrid!==m) { cached=buildImage(m); cachedGrid=m; }
+  ctx.imageSmoothingEnabled=false; ctx.drawImage(cached,0,0,canvas.width,canvas.height);
+  const stroke=(line,color,width)=>{
+    if(!line.length)return;
+    ctx.beginPath(); line.forEach((p,i)=>i?ctx.lineTo(...projected(p)):ctx.moveTo(...projected(p)));
+    ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();
+  };
+  stroke(source==="live"?history:source==="recorded"?recorded.path:[],"#157f82",2);
+  if(source==="saved") {
+    ctx.fillStyle="#8547bc";
+    for(const index of saved.lane_cells) {
+      ctx.fillRect((index % m.width)*sx,(m.height-1-Math.floor(index/m.width))*sy,sx,sy);
+    }
+  }
+  if(source!=="recorded") {
+    const route=source==="saved"?saved.points:points, position=source==="saved"?savedPose:pose;
+    stroke(route,"#b76432",3);
+    route.forEach((p,i)=>{const [x,y]=projected(p);ctx.fillStyle="#b76432";ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle="#fff";ctx.font="10px system-ui";ctx.textAlign="center";ctx.fillText(i+1,x,y+3);});
+    if(source==="saved" && seed) {
+      ctx.fillStyle="#177fa0";ctx.beginPath();ctx.arc(...projected(seed),6,0,Math.PI*2);ctx.fill();
+    }
+    if(position) {
+      const [x,y]=projected(position), a=position[2]-m.origin[2];
+      ctx.save(); ctx.translate(x,y); ctx.rotate(-a); ctx.beginPath(); ctx.moveTo(15,0);
+      ctx.lineTo(-9,8);ctx.lineTo(-6,0);ctx.lineTo(-9,-8);ctx.closePath();ctx.fillStyle="#08a48b";
+      ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();ctx.restore();
+    }
+  }
+}
+function renderPoints() {
+  const node=byId("points");node.replaceChildren();
+  (source==="saved" && saved?saved.points:points).forEach(p=>{
+    const li=document.createElement("li");li.textContent=p.map(n=>n.toFixed(2)).join(", ");node.append(li);});
+  byId("start").disabled=source!=="live"||!pose;
+  byId("undo").disabled=source!=="live"||!points.length;
+  byId("save").disabled=source!=="live"||points.length<2||!pose;
+  byId("save-map").disabled=source!=="live"||!pose;
+  byId("relocalize").disabled=source!=="saved"||!saved||!hasSavedMap||matching;
+}
+async function post(path,data) {
+  const response=await fetch(path,{method:"POST", headers:{"Content-Type":"application/json","X-F2-Token":token},body:JSON.stringify(data)});
+  const reply=await response.json();
+  if (!response.ok) throw new Error(reply.error || "Yêu cầu không thành công.");
+  return reply;
+}
+byId("start").onclick=()=>{if (!pose||source!=="live")return feedback("Cần vị trí xe trực tiếp.");
+  points=[pose.slice(0,2)];renderPoints();paint();feedback("Đã đặt điểm đầu.");};
+byId("undo").onclick=()=>{points.pop();renderPoints();paint();};
+byId("save").onclick=()=>post("/route",{points}).then(()=>feedback("Đã lưu tuyến cho notebook.")).catch(e=>feedback(e.message));
+byId("save-map").onclick=()=>post("/save-map",{}).then(()=>{
+  saved=null;feedback("Đã lưu bản đồ và tuyến.");
+}).catch(e=>feedback(e.message));
+byId("relocalize").onclick=()=>{
+  seed=null;choosingSeed=true;
+  feedback("Để xe đứng yên. Chọn vị trí gần đúng của xe, rồi chọn một điểm phía trước đầu xe.");
+  paint();
+};
+byId("origin").onclick=()=>post("/reference",{origin:true}).then(()=>feedback("Đã lấy gốc và hướng X từ vị trí xe.")).catch(e=>feedback(e.message));
+byId("mark").onclick=()=> {
+  const x=byId("x").value, y=byId("y").value;
+  if(x===""||y==="")return feedback("Nhập cả hai tọa độ đã đo.");
+  post("/reference",{x:Number(x),y:Number(y)}).then(()=>feedback("Đã ghi kết quả mốc.")).catch(e=>feedback(e.message));
+};
+canvas.addEventListener("click",async e=>{
+  const coordinate=map=>{
+    const r=canvas.getBoundingClientRect();
+    return pointAt(map,(e.clientX-r.left)*map.width/r.width,(e.clientY-r.top)*map.height/r.height);
+  };
+  if(source==="saved" && saved && choosingSeed && !matching) {
+    const point=coordinate(saved.grid);
+    if(!seed) {seed=point;feedback("Chọn điểm phía trước đầu xe để đặt hướng.");paint();return;}
+    const [x,y]=seed, dx=point[0]-x, dy=point[1]-y;
+    if(Math.hypot(dx,dy)<0.10)return feedback("Chọn điểm hướng cách mốc xe ít nhất 10 cm.");
+    matching=true;renderPoints();feedback("Đang khớp scan LiDAR với bản đồ lưu…");
+    try {
+      const result=await post("/relocalize",{x,y,yaw_deg:Math.atan2(dy,dx)*180/Math.PI});
+      feedback("Đã định vị lại. Điểm khớp "+result.match.score.toFixed(2)+". Có thể chạy quan sát tuyến lưu.");
+    }catch(e){feedback(e.message);}
+    finally{matching=false;choosingSeed=false;seed=null;renderPoints();paint();}
+    return;
+  }
+  if(!grid||source!=="live")return;
+  if(!points.length)return feedback("Bấm Lấy vị trí xe để bắt đầu tuyến.");
+  if(points.length>=100)return feedback("Tuyến đã có đủ 100 điểm.");
+  points.push(coordinate(grid));renderPoints();paint();
+});
+byId("source").onchange=async e=>{
+  source=e.target.value;seed=null;choosingSeed=false;renderPoints();paint();
+  if(source==="recorded") {
+    try {if(!recorded){const d=await fetch("/recorded");if(!d.ok)throw new Error("Chưa có bản đồ đã ghi.");recorded=await d.json();}
+      feedback("Quỹ đạo ghi trong bag 16/12, hiển thị trong khung map của lượt đó.");
+    }catch(err){feedback(err.message);}
+  }else if(source==="saved"){
+    try {
+      const response=await fetch("/saved");
+      const data=await response.json();
+      if(!response.ok)throw new Error("Chưa có bản đồ và tuyến đã lưu. "+(data.error||""));
+      saved=data;feedback(data.lane_cells.length?"Đang hiển thị lớp vạch camera trên bản đồ lưu.":"Bản đồ lưu sẵn sàng.");
+    }catch(err){saved=null;feedback(err.message);}
+  }else feedback("");
+  renderPoints();paint();
+};
+async function poll() {
+  try {
+    const response=await fetch("/state?rev="+encodeURIComponent(rev));
+    if(!response.ok)throw new Error("ROS chưa sẵn sàng.");
+    const data=await response.json();
+    if(data.grid){grid=data.grid;rev=grid.rev;}
+    pose=data.pose;
+    savedPose=data.saved_pose;hasSavedMap=data.has_saved_map;
+    if(pose){
+      const last=history[history.length-1];
+      if(!last||Math.hypot(pose[0]-last[0],pose[1]-last[1])>.025){history.push(pose.slice(0,2));if(history.length>1000)history.shift();}
+    }
+    const displayed=source==="saved"?savedPose:pose;
+    byId("pose").textContent=source==="recorded"?"Quỹ đạo đã ghi":displayed?
+      "Xe · X "+displayed[0].toFixed(2)+" m · Y "+displayed[1].toFixed(2)+" m":
+      source==="saved"?"Chưa định vị trên bản đồ lưu":!data.has_map?"Đang chờ /map":"Đang chờ vị trí TF";
+    const entries=byId("marks");entries.replaceChildren();
+    (data.marks||[]).forEach(m=>{const row=document.createElement("tr");
+      [...m.reference_xy_m,m.error_m].forEach(v=>{const cell=document.createElement("td");cell.textContent=v.toFixed(2);row.append(cell);});
+      entries.append(row);});
+    if(source!=="recorded"){renderPoints();paint();}
+  }catch(e){pose=null;savedPose=null;byId("pose").textContent="Mất kết nối bản đồ"; renderPoints();paint();}
+  setTimeout(poll,500);
+}
+poll();
+</script>
+</body>
+</html>

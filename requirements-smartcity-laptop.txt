@@ -3,4 +3,5 @@
 rosbags>=0.9.20
 numpy>=1.23
 Pillow>=9
+opencv-python-headless>=4.5
 pytest>=8

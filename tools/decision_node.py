@@ -36,6 +36,9 @@ sys.path.insert(0, ROOT)
 from runtime import gap_follow  # noqa: E402
 from runtime.decision_log import DecisionLog  # noqa: E402
 from runtime.obstacle_avoidance import Avoider, load_config  # noqa: E402
+from runtime.smartcity_route import RouteFollower, WAYPOINT_RADIUS_M, live_pose, load_route  # noqa: E402
+from runtime.smartcity_saved_map import compose, load_registration, load_saved_map  # noqa: E402
+from runtime.smartcity_speed import validate_trial_speeds  # noqa: E402
 
 DECISION_TOPIC = "/smartcity/decision"
 WATCHDOG_HZ = 10
@@ -56,6 +59,8 @@ class Decider(object):
         self._lock = threading.RLock()
         self._last_scan_at = now()
         self._state = None
+        self._reason = None
+        self._waypoint = None
         self._closed = False
 
     def on_scan(self, message):
@@ -94,9 +99,15 @@ class Decider(object):
             self._drive(decision["linear"], decision["angular"])
         record = self._log.log(dict(decision, driving=self._drive is not None), {"scan": stamp})
         self._publish(json.dumps(record, sort_keys=True))
-        if decision["state"] != self._state:
+        waypoint = decision.get("route_waypoint")
+        if (decision["state"] != self._state or waypoint != self._waypoint or
+                (decision["reason"] != self._reason and
+                 (decision["state"] == "stop" or decision["reason"].startswith("route_")))):
             self._state = decision["state"]
-            print("{:12s} {}  free={}".format(self._state, decision["reason"], decision.get("free_m", "-")))
+            self._reason = decision["reason"]
+            self._waypoint = waypoint
+            context = "  waypoint={}".format(waypoint) if waypoint is not None else ""
+            print("{:12s} {}{}  free={}".format(self._state, self._reason, context, decision.get("free_m", "-")))
 
 
 def _sha256(path):
@@ -109,11 +120,33 @@ def _default_config(name):
     return local if os.path.isfile(local) else os.path.join(ROOT, "configs", name)
 
 
+def check_route_start(route, rospy, attempts=1):
+    for attempt in range(attempts):
+        pose = route.get_pose()
+        if pose is not None:
+            if not route.direction_only:
+                distance = route.start_distance(pose)
+                if distance > WAYPOINT_RADIUS_M:
+                    raise ValueError("route_start_mismatch: {:.2f} m from the first point (limit {:.2f} m)".format(
+                        distance, WAYPOINT_RADIUS_M))
+            return
+        if attempt + 1 < attempts:
+            rospy.sleep(0.1)
+    raise ValueError("route_pose_unavailable: no recent map pose")
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--gap", action="store_true",
                         help="follow the largest free heading instead of the fixed avoidance lanes")
     parser.add_argument("--config", help="default: smartcity_avoidance.json, or smartcity_gap.json with --gap")
+    parser.add_argument("--adaptive-speed", action="store_true", help="adjust gap speed for clearance and steering")
+    parser.add_argument("--braking-profile", help="per-vehicle measured speed/stopping-distance JSON")
+    parser.add_argument("--route-file", help="waypoints saved on the current ROS map by the F2 dashboard")
+    parser.add_argument("--saved-map", help="F2 saved map and route bundle")
+    parser.add_argument("--registration", help="F2 registration for the current ROS session")
+    parser.add_argument("--route-direction", action="store_true",
+                        help="use the saved route's directions and lengths from the vehicle's current position")
     parser.add_argument("--log-dir", default="logs")
     parser.add_argument("--scan-topic", default="/scan")
     parser.add_argument("--only-side", choices=("left", "right"), help="forbid avoiding to the other side")
@@ -143,18 +176,81 @@ def main(argv=None):
         print("Refused: --countdown must be between {} and {} seconds".format(COUNTDOWN_S, MAX_COUNTDOWN_S),
               file=sys.stderr)
         return 1
+    if (args.adaptive_speed or args.route_file or args.saved_map or args.braking_profile) and not args.gap:
+        print("Refused: F2 route and adaptive speed options require --gap.", file=sys.stderr)
+        return 1
+    if args.route_direction and not (args.route_file or args.saved_map):
+        print("Refused: --route-direction requires a live or saved route.", file=sys.stderr)
+        return 1
+    if bool(args.saved_map) != bool(args.registration) or (args.saved_map and args.route_file):
+        print("Refused: use --saved-map and --registration together, or select a live route.", file=sys.stderr)
+        return 1
     mode = "drive" if args.drive else "shadow, no drive command"
     sides = (args.only_side,) if args.only_side else ("left", "right")
     logic = "gap_follow" if args.gap else "obstacle_avoidance"
     args.config = args.config or _default_config("smartcity_gap.json" if args.gap else "smartcity_avoidance.json")
+    route = None
+    braking_profile = None
+    high_speed_trial = False
+    saved_grid = None
     try:
         config = gap_follow.load_config(args.config) if args.gap else load_config(args.config)
+        if args.gap and (args.drive or args.adaptive_speed or args.route_file or args.saved_map or args.braking_profile):
+            braking_profile = validate_trial_speeds(config["cruise_speed"], config["slow_speed"], args.adaptive_speed,
+                                                    args.braking_profile, config["look_ahead_m"])
+        rospy.init_node("smartcity_decision")
+        if args.gap:
+            avoider = gap_follow.GapFollower(config, sides, adaptive_speed=args.adaptive_speed,
+                                           braking_profile=braking_profile)
+            high_speed_trial = avoider.high_speed_trial
+        else:
+            avoider = Avoider(config, sides)
+        if args.route_file or args.saved_map:
+            import rosgraph
+            import tf
+            map_source = rosgraph.Master(rospy.get_name()).lookupNode("/slam_gmapping")
+            run_id = rospy.get_param("/run_id", "")
+            if args.saved_map:
+                saved_grid, points = load_saved_map(args.saved_map)
+                transform = load_registration(args.registration, saved_grid, run_id, map_source)
+                registration_current = [True]
+
+                def verify_session(_event):
+                    try:
+                        same_run = (rospy.get_param("/run_id", "") == run_id and
+                                    rosgraph.Master(rospy.get_name()).lookupNode("/slam_gmapping") == map_source)
+                    except (rosgraph.MasterError, socket.error):
+                        same_run = False
+                    registration_current[0] = registration_current[0] and same_run
+
+                registration_monitor = rospy.Timer(rospy.Duration(0.5), verify_session)
+                rospy.on_shutdown(registration_monitor.shutdown)
+            else:
+                points = load_route(args.route_file, run_id, map_source)
+            listener = tf.TransformListener()
+
+            def get_pose():
+                try:
+                    if saved_grid is not None and not registration_current[0]:
+                        return None
+                    current = live_pose(listener, rospy)
+                    if saved_grid is not None and current is not None:
+                        current = compose(transform, current)
+                        if not saved_grid.free(*current[:2]):
+                            return None
+                    return current
+                except tf.Exception:
+                    return None
+
+            route = RouteFollower(avoider, points, get_pose, direction_only=args.route_direction)
+            check_route_start(route, rospy, attempts=30)
+            avoider = route
         if not os.path.isdir(args.log_dir):
             os.makedirs(args.log_dir)
         started = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         log_path = os.path.join(args.log_dir, "decision_{}.jsonl".format(started))
         log = DecisionLog(log_path, asynchronous=True)  # a busy disk must not stall the driving loop
-    except (ValueError, IOError, OSError) as exc:
+    except (ValueError, IOError, OSError, ImportError, KeyError, TypeError) as exc:
         print("Refused: {}".format(exc), file=sys.stderr)
         return 1
     # Which parameters and code made these decisions.
@@ -164,11 +260,19 @@ def main(argv=None):
         "config": config, "config_sha256": _sha256(args.config),
         "logic": logic,
         "logic_sha256": _sha256(os.path.join(ROOT, "runtime", logic + ".py")),
+        "adaptive_speed": args.adaptive_speed,
+        "high_speed_trial": high_speed_trial,
+        "effective_max_scan_age_s": avoider.config["max_scan_age_s"],
+        "braking_limits": braking_profile.samples if braking_profile is not None else None,
+        "route_sha256": _sha256(args.route_file) if args.route_file else None,
+        "route_direction": args.route_direction,
+        "saved_map_id": saved_grid.map_id if saved_grid is not None else None,
+        "saved_map_sha256": _sha256(args.saved_map) if args.saved_map else None,
+        "registration_sha256": _sha256(args.registration) if args.registration else None,
     }, indent=2, sort_keys=True)
     with io.open(log_path + ".meta.json", "w", encoding="utf-8") as stream:
         stream.write(meta.decode("utf-8") if isinstance(meta, bytes) else meta)
 
-    rospy.init_node("smartcity_decision")
     publisher = rospy.Publisher(DECISION_TOPIC, String, queue_size=50)
     drive = None
     if args.drive:
@@ -185,12 +289,17 @@ def main(argv=None):
                 if left <= COUNTDOWN_S or left % 5 == 0:
                     print("DRIVE mode: the car starts in {} s (Ctrl+C to cancel)".format(left))
                 rospy.sleep(1.0)
+            if route is not None:
+                check_route_start(route, rospy)
+        except ValueError as exc:
+            log.close()
+            print("Refused: {}".format(exc), file=sys.stderr)
+            return 1
         except rospy.ROSInterruptException:
             log.close()
             print("Cancelled; nothing was sent.")
             return 0
-    method = gap_follow.GapFollower if args.gap else Avoider
-    decider = Decider(method(config, sides), log, publisher.publish, rospy.get_time, drive)
+    decider = Decider(avoider, log, publisher.publish, rospy.get_time, drive)
     rospy.on_shutdown(decider.halt)  # runs while the publishers are still open
     rospy.Subscriber(args.scan_topic, LaserScan, decider.on_scan, queue_size=1)
     if args.drive:
@@ -200,6 +309,8 @@ def main(argv=None):
     began, rate = rospy.get_time(), rospy.Rate(WATCHDOG_HZ)
     try:
         while not rospy.is_shutdown():
+            if route is not None and route.failed:
+                break
             if args.duration and rospy.get_time() - began >= args.duration:
                 break
             decider.watchdog()
