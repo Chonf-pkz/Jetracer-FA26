@@ -46,7 +46,7 @@ Viết tối 15/12 cho người (hoặc phiên làm việc AI) tiếp tục ngà
 
 ### Bước 0. Bật xe và đưa về trạng thái chuẩn
 
-1. Làm theo [bat-dau.md](bat-dau.md): bật nguồn xe, bật công tắc LiDAR, mở JupyterLab `http://jetracer-5:8888`, **Shut Down All Kernels**, rồi tab 2 (`slam.launch`) và tab 3 (camera, bật **sau** tab 2). Tab 2 và 3 để nguyên.
+1. Làm theo [bat-dau.md](bat-dau.md): bật nguồn xe, bật công tắc LiDAR, mở JupyterLab `http://jetracer-5:8888`, **Shut Down All Kernels**, rồi mở notebook Smartcity hoặc chạy một phiên `slam.launch` ở tab 2. Phiên này mở cả camera và LiDAR trên xe-5.
 2. Kiểm tra xe đã có code mới (trên xe):
 
 ```bash
@@ -154,7 +154,7 @@ Nấc đề nghị: 0,15, 0,20 (xong), 0,25, 0,30. Không vượt 0,30 khi chưa
 | Tóm tắt một lượt (thời gian, dừng, đổi trạng thái, ngưng, tốc độ theo lệnh) | xe | `cd ~/smartcity-f1 && python summarize_run.py` (nhiều log thì có bảng so sánh) |
 | Xem xe quyết định gì từng lúc, kèm khoảng trống theo hướng | xe | `python show_decisions.py --every 1` |
 | Kiểm bag ghi đủ chưa | xe | `python check_bag.py <bag> --topic /scan --topic /csi_cam_0/image_raw --topic /smartcity/decision --topic /cmd_vel` |
-| Đối chiếu quyết định với bag | laptop | `.venv\Scripts\python.exe tools\check_decisions.py <bag> --log <log.jsonl>` |
+| Đối chiếu quyết định với bag | laptop | `.venv\Scripts\python.exe tools\check_decisions.py <bag> --log-dir D:\JetRacer-bags` |
 | Xem lại bag bằng trang HTML | laptop | `tools\replay_bag.py` (mục "Chốt F1" trong bat-dau.md) |
 | Chạy toàn bộ test | laptop | `.venv\Scripts\python.exe -m pytest tests/test_smartcity_*.py tests/test_decision_log.py -q` |
 

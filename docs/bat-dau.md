@@ -7,8 +7,8 @@ Chép lệnh theo thứ tự từ trên xuống. Ngữ cảnh đầy đủ (th�
 | Tab | Chạy ở đâu | Dùng để | Gõ thêm lệnh vào được không |
 |---|---|---|---|
 | 1 | Laptop (PowerShell) | chép code, kéo bag về, xem lại | được |
-| 2 | Xe | `slam.launch` (LiDAR, motor) | **không**, để nguyên |
-| 3 | Xe | camera | **không**, để nguyên |
+| 2 | Xe | `slam.launch` (LiDAR, motor, camera) | **không**, để nguyên |
+| 3 | Xe | xem topic camera (tùy chọn) | được |
 | 4 | Xe | kiểm tra cảm biến, rồi chạy node quyết định | được, đến khi chạy node |
 | 5 | Xe | ghi bag | được |
 | 6 | Xe | cho xe chạy bằng lệnh | được |
@@ -34,6 +34,16 @@ Trong JupyterLab:
 - **Kernel → Shut Down All Kernels** trước khi bật ROS.
 - **File → New → Terminal** mở một terminal trên xe. Terminal này dùng thay cho tab 2 đến 6 được: **bỏ dòng `ssh jetson@jetracer-5`**, các lệnh còn lại chép y như cũ.
 - Tab 1 (chép code, kéo bag về) vẫn chạy bằng PowerShell trên laptop.
+
+## Khởi động bằng notebook
+
+Chép notebook và công cụ điều khiển vào thư mục Smartcity đã có trên xe.
+
+```powershell
+scp smartcity_lidar.ipynb tools\lidar_session.py jetson@jetracer-5:~/smartcity-f1/
+```
+
+Trong JupyterLab trên xe, mở `~/smartcity-f1/smartcity_lidar.ipynb` bằng kernel Python 3 rồi chạy cell. Bấm **Khởi động ROS**, đợi LiDAR quay ổn định rồi bấm **Kiểm tra cảm biến**. Chọn tốc độ **Khi thoáng** và **Khi né/chậm** bằng m/s trước mỗi lượt. Notebook lưu cấu hình của lượt trong `logs/notebook_gap_*.json`. Có thể chọn **Chạy quan sát** để ghi quyết định khi xe đứng yên. Để lái thật, chọn thời lượng, xác nhận có người đứng cạnh rồi bấm **Tự lái**. Node đếm ngược trước khi phát lệnh. **Dừng node** kết thúc lượt và **Dừng phiên** đóng các tiến trình do notebook mở. Khi dùng notebook để đưa ROS lên, chuyển thẳng đến bước kiểm tra hoặc ghi bag phù hợp, dùng cùng ROS master.
 
 ## Tab 1: laptop
 
@@ -63,7 +73,7 @@ scp tools\decision_node.py tools\show_decisions.py tools\summarize_run.py tools\
 scp runtime\__init__.py runtime\decision_log.py runtime\obstacle_avoidance.py runtime\gap_follow.py jetson@jetracer-5:~/smartcity-f1/runtime/
 ```
 
-## Tab 2: LiDAR và motor
+## Tab 2: LiDAR, motor và camera
 
 ```powershell
 ssh jetson@jetracer-5
@@ -79,19 +89,9 @@ pgrep -af roslaunch
 source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && roslaunch jetracer slam.launch
 ```
 
-Lỗi `cannot launch node of type [gscam/gscam]` thì bỏ qua được, camera bật riêng.
+Trên xe-5, `slam.launch` đã mở `/csi_cam_0`. Chỉ chạy phiên SLAM này rồi kiểm tra topic camera trong tab 4. Nếu `gscam` không nạp được, kiểm tra `rospack find gscam` và log tab 2.
 
-## Tab 3: camera
-
-```powershell
-ssh jetson@jetracer-5
-```
-
-```bash
-source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && roslaunch jetracer csi_camera.launch
-```
-
-Nếu báo `Failed to create CaptureSession`: Ctrl+C, chạy lệnh dưới, rồi chạy lại lệnh trên.
+Nếu báo `Failed to create CaptureSession`, dừng `slam.launch`, chạy lệnh dưới rồi chạy lại `slam.launch`.
 
 ```bash
 sudo systemctl restart nvargus-daemon
@@ -188,8 +188,8 @@ scp "jetson@jetracer-5:~/smartcity-f1/logs/decision_*" D:\JetRacer-bags\
 
 ```powershell
 $ten = (Get-ChildItem D:\JetRacer-bags\f1full_*.bag | Sort-Object Name | Select-Object -Last 1).BaseName
-$log = (Get-ChildItem D:\JetRacer-bags\decision_*.jsonl | Sort-Object Name | Select-Object -Last 1).FullName
-.venv\Scripts\python.exe tools\check_decisions.py "D:\JetRacer-bags\$ten.bag" --log $log
+.venv\Scripts\python.exe tools\check_decisions.py "D:\JetRacer-bags\$ten.bag" --log-dir D:\JetRacer-bags
+if ($LASTEXITCODE -ne 0) { throw 'Không xác minh được cặp bag và log' }
 ```
 
 Xem lại bằng trang HTML:
@@ -270,7 +270,7 @@ source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && exp
 
 ## Chốt F1 khi xe tự lái
 
-Một lượt có đủ camera, LiDAR, quyết định và chuyển động **thật** của xe. Cần tab 2 (`slam.launch`) và tab 3 (camera) đang chạy. Đặt xe ở **điểm bắt đầu trên sa bàn**, đầu xe hướng về phía đi, sẵn sàng đi cạnh xe.
+Một lượt có đủ camera, LiDAR, quyết định và chuyển động **thật** của xe. Kiểm tra phiên `slam.launch` đang phát cả `/scan` và `/csi_cam_0/image_raw`. Đặt xe ở **điểm bắt đầu trên sa bàn**, đầu xe hướng về phía đi, sẵn sàng đi cạnh xe.
 
 Chép bản node mới (có `--countdown`) lên xe, từ PowerShell trên laptop:
 
@@ -316,13 +316,15 @@ scp "jetson@jetracer-5:~/smartcity-f1/logs/decision_*" D:\JetRacer-bags\
 
 ```powershell
 $ten = (Get-ChildItem D:\JetRacer-bags\f1drive_*.bag | Sort-Object Name | Select-Object -Last 1).BaseName
-$log = (Get-ChildItem D:\JetRacer-bags\decision_*.jsonl | Sort-Object Name | Select-Object -Last 1).FullName
-.venv\Scripts\python.exe tools\check_decisions.py "D:\JetRacer-bags\$ten.bag" --log $log
+.venv\Scripts\python.exe tools\check_decisions.py "D:\JetRacer-bags\$ten.bag" --log-dir D:\JetRacer-bags
+if ($LASTEXITCODE -ne 0) { throw 'Không xác minh được cặp bag và log' }
 .venv\Scripts\python.exe tools\replay_bag.py "D:\JetRacer-bags\$ten.bag" --odom-topic /odom_raw --out-dir "reports\smartcity-replay\$ten"
 start "reports\smartcity-replay\$ten\replay.html"
 ```
 
 Lượt này **chưa chứng minh được** "camera đi vào khối ra quyết định" (mục 8.6e): camera được ghi, nhưng quyết định hiện chỉ dùng LiDAR. Chỉ chốt phần ghi liên tục, LiDAR vào quyết định và hành vi xe khớp log.
+
+`--log-dir` tìm log chứa toàn bộ quyết định trong bag theo số thứ tự, timestamp và nội dung. Nếu đã biết file của đúng lượt, có thể chỉ rõ bằng `--log <file.jsonl>`. Log sai hoặc không xác định được một cặp duy nhất sẽ trả mã lỗi.
 
 ## Ghi và so sánh các lượt chạy
 
@@ -432,7 +434,7 @@ rostopic pub -r 10 /cmd_vel geometry_msgs/Twist '{linear: {x: 0.15}, angular: {z
 
 ## Tắt máy
 
-Ctrl+C **một lần** ở tab 3 rồi tab 2. Còn file `.bag.active` thì đừng xóa. Kéo hết dữ liệu về, rồi:
+Đợi bộ ghi đóng bag rồi Ctrl+C **một lần** ở terminal chạy `slam.launch`, hoặc bấm **Dừng phiên** nếu dùng notebook. Còn file `.bag.active` thì đừng xóa. Kéo hết dữ liệu về, rồi:
 
 ```bash
 sudo poweroff

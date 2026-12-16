@@ -90,6 +90,8 @@ Repo chủ yếu phục vụ Speed Track: ba mô hình bám làn (PilotNet, Mobi
 | F1.3 Phát lại trên laptop | **Xong, chạy trên bag thật.** `tools/replay_bag.py`. Đã sửa lỗi chỉ đọc một publisher của mỗi topic (làm mất 90/91 lệnh lái của `drive2`), có test hồi quy |
 | Log quyết định | Có node chạy bóng `tools/decision_node.py` (ghi log, phát `/smartcity/decision`, không phát lệnh lái) và `tools/check_decisions.py`. Đã chạy trên xe 14/12 (Python 2.7). 15/12: một lượt xe tự lái có ghi bag (camera, LiDAR, quyết định, `/cmd_vel`), `check_decisions.py` trên laptop khớp 475/475 quyết định với log của node, 473 khớp một scan trong bag, 2 quyết định không có scan (dừng `no_scan`). Còn thiếu: camera chưa vào quyết định; định dạng log chưa đối chiếu Technical Guideline |
 
+Notebook `smartcity_lidar.ipynb` dùng một phiên `slam.launch` cho camera, LiDAR và motor. `check_decisions.py --log-dir` tìm đúng log theo toàn bộ nội dung quyết định trong bag, báo lỗi khi cặp bị lệch, thiếu hoặc trùng. Đã chạy lại trên PC với hai bag thật, khớp lần lượt 475/475 và 482/482 quyết định.
+
 Các việc chưa xong của F1:
 1. Khối ra quyết định (8.6e ii): phần ghi và đối chiếu bag đã chạy trên xe 15/12 (mục "Chốt F1 khi xe tự lái" trong `docs/bat-dau.md`). Camera chưa đi vào quyết định, và node còn ngưng 0,6–0,8 s khi ghi bag.
 2. Định dạng log chính thức: chờ Technical Guideline của BTC.

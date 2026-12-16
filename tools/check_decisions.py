@@ -10,12 +10,12 @@ import bisect
 import json
 import os
 import sys
+from pathlib import Path
 
 MATCH_S = 1e-5
 
 
 def analyse(bag_path, scan_topic="/scan", decision_topic="/smartcity/decision"):
-    from pathlib import Path
     from rosbags.highlevel import AnyReader
     scans, records, received = [], [], []
     with AnyReader([Path(bag_path)]) as reader:
@@ -60,15 +60,44 @@ def analyse(bag_path, scan_topic="/scan", decision_topic="/smartcity/decision"):
 
 def log_matches(records, log_path):
     """How many bag records are identical to the line with the same seq in the node's log file."""
+    lines = {}
     with open(log_path, encoding="utf-8") as stream:
-        lines = {record["seq"]: record for record in map(json.loads, stream)}
+        for record in map(json.loads, (line for line in stream if line.strip())):
+            seq = record["seq"]
+            if seq in lines:
+                raise ValueError("duplicate decision sequence {} in {}".format(seq, log_path))
+            lines[seq] = record
     return sum(1 for record in records if lines.get(record["seq"]) == record)
+
+
+def find_log(records, log_dir):
+    """Find the unique log containing every bag decision, regardless of its filename time."""
+    if not log_dir.is_dir():
+        raise ValueError("log directory not found: {}".format(log_dir))
+    matches = []
+    for path in sorted(log_dir.glob("decision_*.jsonl")):
+        try:
+            same = log_matches(records, path)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            print("Skipping log {}: {}".format(path, exc), file=sys.stderr)
+            continue
+        if same == len(records):
+            matches.append(path)
+    if not matches:
+        raise ValueError("no matching decision log in {}. Check the bag and log were copied from the same run.".format(
+            log_dir))
+    if len(matches) > 1:
+        raise ValueError("multiple matching logs: {}. Select one with --log.".format(
+            ", ".join(str(path) for path in matches)))
+    return matches[0]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("bag")
-    parser.add_argument("--log", help="the node's decision_*.jsonl, to compare with the bag")
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument("--log", type=Path, help="the node's decision_*.jsonl, to compare with the bag")
+    logs.add_argument("--log-dir", type=Path, help="find the unique matching decision_*.jsonl in this directory")
     parser.add_argument("--scan-topic", default="/scan")
     parser.add_argument("--decision-topic", default="/smartcity/decision")
     args = parser.parse_args(argv)
@@ -76,7 +105,10 @@ def main(argv=None):
         if not os.path.isfile(args.bag):
             raise ValueError("bag not found: {}".format(args.bag))
         result = analyse(args.bag, args.scan_topic, args.decision_topic)
-        same = log_matches(result["records"], args.log) if args.log else None
+        log_path = args.log
+        if args.log_dir:
+            log_path = find_log(result["records"], args.log_dir)
+        same = log_matches(result["records"], log_path) if log_path else None
     except ImportError as exc:
         print("Missing package ({}). Run: pip install -r requirements-smartcity-laptop.txt".format(exc),
               file=sys.stderr)
@@ -95,7 +127,11 @@ def main(argv=None):
     print("largest gap between decisions: {} s".format(result["largest_gap_s"]))
     print("states: {}".format(", ".join("{}={}".format(k, v) for k, v in sorted(result["states"].items()))))
     if same is not None:
+        print("decision log: {}".format(log_path))
         print("identical to the node's log: {}/{}".format(same, result["decisions"]))
+        if same != result["decisions"]:
+            print("Refused: the bag and decision log do not match.", file=sys.stderr)
+            return 1
     return 0
 
 
