@@ -96,16 +96,28 @@ python3 record_run.py --preset smartcity_record_f2.json --label f2_map --duratio
 
 ## Checklist thử trên sa bàn
 
-| Bài thử | Cách thực hiện | Minh chứng và kết quả mong đợi |
-|---|---|---|
-| Cài bản mới và xem bản đồ | Khi xe online, đồng bộ code và notebook F2 mới, mở ROS và bảng F2. Đẩy xe bằng tay một đoạn ngắn khi đang STOP. | Bản đồ và mũi tên xe cập nhật đúng chiều, bản ghi cũ vẫn mở được. Ghi mã phiên bản nếu chạy thử. |
-| Đo vị trí thật | Đặt gốc ở A. Đo X/Y và hướng tại A, sau cua B, trước giao lộ C. Ghi mốc ở hai lượt và khi quay về A. | Bag, `f2_reference_*.json`, ảnh mốc và số đo. Tính sai số ngang làn, sai số hướng và độ trôi khi quay về. |
-| Theo hướng và qua cua | Chọn cùng tuyến có cua đầu và waypoint chồng nhau. Thử từ vị trí ban đầu rồi lệch ngang một khoảng đã đo. Bắt đầu ở 0,20 / 0,15 m/s. | Xe chuyển đoạn theo thứ tự, không dừng chỉ vì lệch nét vẽ. Giữ log `route_waypoint`, `route_target_heading_deg`, `route_progress_m` và `route_deviation_m`. |
-| Né hộp và vật chắn kín | Lưu tuyến lúc đường trống. Thử hộp có khe trái, có khe phải và vật chắn kín. Đổi từng bố trí riêng. | Xe chọn khe khi đủ khoảng trống, giảm về mức né, tiếp tục đúng thứ tự đoạn. Với vật chắn kín, lệnh về 0. Ghi số lần chạm vạch, chạm vật hoặc can thiệp. |
-| Dừng và lỗi cảm biến | Thử thời lượng, nút **Dừng node** và mất nguồn dữ liệu trong lượt quan sát hoặc khi kê bánh. | Log thể hiện nguyên nhân, lệnh về 0 và node kết thúc đúng thao tác. |
-| Đo tốc độ và quãng dừng | Dùng thước và video đo tốc độ thật trên đoạn thoáng. Tăng từng nấc tới 0,80 m/s nếu bài thử trước đủ khoảng dừng. Sau đó lặp bài né với cùng bố trí. | Bảng tốc độ lệnh/thực, quãng dừng lớn nhất, khoảng trống nhỏ nhất và số can thiệp. Gắn bag đúng lượt. |
-| Ghi thử toàn sa bàn | Ghi bag trước khi bắt đầu. Chạy một lượt với tuyến qua các khu muốn khảo sát, rồi phát lại trên laptop. | Xác nhận bag chứa `/scan`, `/tf`, `/map`, odometry, camera và lệnh lái. Hai lượt khác bố trí giúp tách vật di động khỏi các cấu trúc cố định. |
-| Vạch camera | Thu ảnh nội tại, mốc sàn và bag có bản đồ khớp. Chạy hai lệnh trên PC rồi mở bản đồ lưu. | Sai số chiếu từ các mốc độc lập, ảnh chồng vạch trên đoạn thẳng/cua/giao lộ. Kiểm tra vùng mất quan sát và điểm phản sáng. |
-| Dùng lại bản đồ và tuyến | Lưu map và tuyến, khởi động lại ROS, chọn gốc gần đúng, xem pose sau khớp rồi chạy quan sát. | Cùng file tuyến được dùng qua hai phiên, hướng xe khớp các mốc. Thử cả seed sai và kiểm tra xe không khởi chạy nếu chưa định vị. |
+**Mục đích của F2 (chốt 17/12, theo đề thi chỉ dùng LiDAR):** có bằng chứng từ xe thật rằng xe (1) thấy vật cản và né hoặc dừng được, (2) lùi gỡ kẹt được khi bị chặn, (3) chạy nhanh nhất mà vẫn dừng kịp, theo quãng dừng đã đo, và (4) mọi lượt đều có log khớp hành vi xe để làm Technical Paper và log vận hành (thể lệ 8.6e). Bản đồ và tuyến chỉ là công cụ phục vụ bốn việc này, không phải đích. Các bài sau đây đã **bỏ** vì không phục vụ bốn việc trên hoặc phụ thuộc việc chưa chắc: đo sai số vị trí bằng mốc thước, ghép vạch camera, dùng lại bản đồ và tuyến sau khi khởi động lại ROS (chờ BTC xác nhận được dùng bản đồ lưu sẵn), ghi thử toàn sa bàn để dựng bản đồ 3D.
+
+| # | Bài thử | Cách thực hiện | Đạt khi | Ai làm |
+|---|---|---|---|---|
+| 1 | Né hộp và vật chắn kín | Đặt hộp có khe trái, khe phải rồi vật chắn kín ngang đường. Mỗi bố trí một lượt, 0,20 / 0,15 m/s | Xe chọn khe khi đủ chỗ, không chạm vật. Vật kín thì lệnh về 0. Ghi số lần chạm và lần phải can thiệp | **Bạn** đặt vật, chạy. Tôi đọc log |
+| 2 | Lùi gỡ kẹt | Bật ô **Lùi khi kẹt**. Đặt tấm chắn ngang đường cách mũi 0,3 m, phía sau trống 1 m | Xe lùi, đi tiếp hoặc đổi hướng, tối đa 3 lần rồi dừng với `recovery_exhausted`. Thử cả khi phía sau có vật cách đuôi dưới 0,25 m: không lùi, ghi `recovery_no_room` | **Bạn** |
+| 3 | Dừng khi lỗi cảm biến | Bấm **Dừng node** và rút nguồn LiDAR khi kê bánh | Log ghi nguyên nhân, lệnh về 0, node kết thúc | **Bạn** |
+| 4 | Quãng dừng ở từng tốc độ | Theo [Đo quãng phanh](bat-dau.md#cách-đo-car_front_m-car_rear_m-nửa-bề-rộng-và-quãng-phanh). Mỗi nấc 0,15, 0,20, 0,25, 0,30 m/s ít nhất 5 lần | `tools/braking_table.py` tạo được `smartcity_braking.json` | **Bạn** đặt tấm chắn, chạy 5 lượt mỗi nấc, kéo log (không cần thước: quãng dừng lấy từ log). Tôi chạy công cụ |
+| 5 | Tốc độ thật | Thước và đồng hồ trên đoạn thẳng 3 m ở mỗi nấc | Tốc độ thật so với tốc độ lệnh, ghi vào nhật ký | **Bạn** đo. Tôi tính |
+| 6 | Lượt quan sát toàn sa bàn có log | Chạy một lượt dài ở tốc độ đã được số quãng dừng cho phép | `summarize_run.py` cho số lần dừng, lùi, khoảng trống nhỏ nhất, ngưng giữa hai quyết định | **Bạn** chạy, kéo log. Tôi tóm tắt |
+
+**Trạng thái (cập nhật 17/12):**
+
+| # | Trạng thái | Bằng chứng | Còn thiếu |
+|---|---|---|---|
+| 1 | **Xong** theo người chạy báo | Xe né được vật ở 0,15 m/s và ở mức đặt 0,5 m/s. Log `decision_20261217T1312*`, `T1314*`, `T1316*`: không có lần dừng nào kéo dài, nhưng khoảng trống phía trước nhỏ nhất 0,019 m (lượt T131209), 0,085 m (T131416), 0,193 m (T131613) | Số lần chạm vật chưa ghi. Chưa có lượt vật chắn kín với lệnh về 0 trong log. Lệnh thực tế chỉ lên tới 0,30 m/s khi thoáng và 0,12 m/s khi né vì chưa có hồ sơ phanh |
+| 2 | **Xong** theo người chạy báo | Lùi chạy thật trên xe: mỗi lượt 2 đến 3 lần `recovery_backup` rồi `recovery_done`, không có `recovery_exhausted`. Đã làm nhanh hơn và giảm giật lái sau đó (xem [bat-dau.md](bat-dau.md)) | Chưa có lượt vật nằm sau đuôi xe: log chưa có `recovery_no_room`. Sau lùi xe hay quay lại cùng chỗ kẹt (3 lần liên tiếp ở T131613) |
+| 3 | Chưa làm | | |
+| 4 | Đang làm | Nấc 0,15 m/s, 1 lượt (`decision_20261217T134759Z`): lệnh dừng khi còn 0,598 m, xe đứng yên ở 0,574 m, quãng dừng **0,024 m** (đo từ log). Xe không chạm | Cần ít nhất 5 lượt mỗi nấc, rồi nấc 0,20, 0,25, 0,30 |
+| 5 | Chưa làm | | |
+| 6 | Chưa làm | | |
+
+**Xong F2 khi** bài 1 đến 4 đều đạt và có log. Bài 5 và 6 cần để viết paper. Không đạt bài nào thì không chuyển sang F3 để làm kịch bản dựa trên hành vi đó.
 
 Mã nguồn hai tính năng đã có. Dữ liệu hiệu chuẩn camera của lần lắp hiện tại và phép đo định vị ngoài sa bàn vẫn cần thu trên xe.

@@ -170,3 +170,39 @@ def test_invalid_speeds_refused_before_starting_a_node(session, speeds):
     with pytest.raises(ValueError, match="tốc độ"):
         session.start_decision(drive=True, duration=8, speeds=speeds)
     session._start.assert_not_called()
+
+
+def test_recover_adds_the_measured_tail_distance_and_is_off_by_default(session):
+    from tools import lidar_session
+
+    def query(args):
+        if args[:2] == ["rosnode", "list"]:
+            return "/jetracer\n/rplidarNode\n"
+        if args[:2] == ["rostopic", "info"]:
+            return "Publishers: None\n"
+        return "stamp:\n  secs: 42"
+
+    session._query.side_effect = query
+    session.start_decision(drive=True, duration=8)
+    assert "--recover" not in session._start.call_args.args[1]
+    session.decision.poll.return_value = 0
+    session.start_decision(drive=True, duration=8, recover=True)
+    argv = session._start.call_args.args[1]
+    assert argv[argv.index("--recover"):argv.index("--recover") + 3] == [
+        "--recover", "--car-rear-m", str(lidar_session.MEASURED_CAR_REAR_M)]
+    assert lidar_session.MEASURED_CAR_REAR_M == 0.157
+
+
+def test_creep_speed_follows_the_notebook_slow_speed_down(session):
+    base = session.node.with_name("smartcity_gap.json")
+    base.write_text(json.dumps({"cruise_speed": 0.20, "slow_speed": 0.20, "creep_speed": 0.06, "lidar_yaw_deg": 180}),
+                    encoding="utf-8")
+    session._query.return_value = "stamp:\n  secs: 42"
+    session.start_decision(duration=8, speeds=(0.16, 0.04))
+    values = json.loads(Path(session._start.call_args.args[1][-1]).read_text(encoding="utf-8"))
+    assert values["creep_speed"] == 0.04 and values["slow_speed"] == 0.04
+    session.decision.poll.return_value = 0
+    session.start_decision(duration=8, speeds=(0.16, 0.12))
+    values = json.loads(Path(session._start.call_args.args[1][-1]).read_text(encoding="utf-8"))
+    assert values["creep_speed"] == 0.06
+

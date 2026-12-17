@@ -47,7 +47,7 @@ class SavedGrid(object):
         self.resolution = grid["resolution"]
         self.origin = pose_tuple(grid["origin"])
         if (not isinstance(self.width, int) or not isinstance(self.height, int) or
-                min(self.width, self.height) <= 0 or self.width*self.height > 4_000_000 or
+                min(self.width, self.height) <= 0 or self.width*self.height > 4000000 or
                 not _is_number(self.resolution) or self.resolution <= 0):
             raise ValueError("invalid saved grid geometry")
         encoded = grid["cells"].encode("ascii")

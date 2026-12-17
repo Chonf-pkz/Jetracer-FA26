@@ -101,7 +101,7 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(self.sent[-1], (0.0, 0.0))
 
 
-def run_node(arguments):
+def run_node(arguments, extra_modules=None, subscribe=None):
         """Run main() against a fake ROS; return exit code, topics published and commands sent."""
         published, commands = [], []
         rospy = types.ModuleType("rospy")
@@ -111,11 +111,13 @@ def run_node(arguments):
             publish=lambda data: commands.append(data) if topic == "/cmd_vel" else None))
         rospy.on_shutdown = lambda hook: None
         rospy.sleep = lambda seconds: None
-        rospy.Subscriber = lambda *args, **kwargs: None
+        rospy.Subscriber = subscribe or (lambda *args, **kwargs: None)
         rospy.get_time = lambda: 0.0
         rospy.Rate = lambda hz: types.SimpleNamespace(sleep=lambda: None)
         rospy.is_shutdown = lambda: True
         modules = {"rospy": rospy}
+        modules.update(extra_modules or {})
+
         def twist():
             return types.SimpleNamespace(linear=types.SimpleNamespace(x=None), angular=types.SimpleNamespace(z=None))
 
@@ -160,6 +162,86 @@ class NodeWiringTests(unittest.TestCase):
         for arguments in (["--drive"], ["--drive", "--duration", "301"], ["--drive", "--duration", "0"]):
             code, published, commands, metas = run_node(arguments)
             self.assertEqual((code, published, metas), (1, [], []))
+
+
+class CentreAndPlanWiringTests(unittest.TestCase):
+    GAP = os.path.join(os.path.dirname(CONFIG), "smartcity_gap.json")
+
+    def test_centering_is_recorded_in_the_meta_file(self):
+        code, published, commands, metas = run_node(["--gap", "--config", self.GAP, "--center"])
+        self.assertEqual(code, 0)
+        self.assertTrue(metas[0]["centering"])
+        self.assertIn("half_road_m", metas[0]["centering_params"])
+        self.assertEqual(len(metas[0]["centering_sha256"]), 64)
+
+    def test_centering_and_route_options_need_gap_mode(self):
+        for arguments in (["--center"], ["--auto-route"], ["--turns", "left"]):
+            code, published, commands, metas = run_node(arguments)
+            self.assertEqual((code, published, metas), (1, [], []), arguments)
+
+    def test_turns_must_be_valid_and_cannot_mix_with_a_drawn_route(self):
+        for arguments in (["--gap", "--auto-route", "--turns", "left,up"],
+                          ["--gap", "--auto-route", "--route-file", "x.json"],
+                          ["--gap", "--turns", "left"]):
+            code, published, commands, metas = run_node(arguments + ["--config", self.GAP])
+            self.assertEqual((code, metas), (1, []), arguments)
+
+    def test_auto_route_builds_the_graph_from_the_map_and_logs_the_plan_settings(self):
+        from tests.test_smartcity_road_graph import make_city
+        cells, width, height = make_city(columns=2, rows=1)
+        message = types.SimpleNamespace(
+            header=types.SimpleNamespace(stamp=types.SimpleNamespace(to_nsec=lambda: 5)),
+            info=types.SimpleNamespace(
+                width=width, height=height, resolution=0.05,
+                origin=types.SimpleNamespace(position=types.SimpleNamespace(x=0.0, y=0.0),
+                                             orientation=types.SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0))),
+            data=tuple(cells))
+        tf = types.ModuleType("tf")
+        tf.TransformListener = lambda: object()
+        tf.Exception = type("TfException", (Exception,), {})
+        grid_module = types.ModuleType("nav_msgs.msg")
+        grid_module.OccupancyGrid = object
+
+        def subscribe(topic, kind, callback, queue_size=1):
+            if topic == "/map":
+                callback(message)
+
+        code, published, commands, metas = run_node(
+            ["--gap", "--config", self.GAP, "--center", "--auto-route", "--turns", "left,right",
+             "--default-turn", "straight"],
+            {"tf": tf, "nav_msgs": types.ModuleType("nav_msgs"), "nav_msgs.msg": grid_module}, subscribe)
+        self.assertEqual(code, 0)
+        self.assertTrue(metas[0]["auto_route"])
+        self.assertEqual((metas[0]["turns"], metas[0]["default_turn"]), (["left", "right"], "straight"))
+        self.assertIn("decel_mps2", metas[0]["planner_params"])
+        self.assertEqual(len(metas[0]["road_graph_sha256"]), 64)
+
+    def test_recovery_needs_the_rear_end_measured_and_is_recorded(self):
+        for arguments in (["--gap", "--config", self.GAP, "--recover"],
+                          ["--gap", "--config", self.GAP, "--car-rear-m", "0.2"],
+                          ["--recover", "--car-rear-m", "0.2"],
+                          ["--gap", "--config", self.GAP, "--recover", "--car-rear-m", "5"]):
+            code, published, commands, metas = run_node(arguments)
+            self.assertEqual((code, metas), (1, []), arguments)
+        code, published, commands, metas = run_node(
+            ["--gap", "--config", self.GAP, "--center", "--recover", "--car-rear-m", "0.22", "--back-distance", "0.3"])
+        self.assertEqual(code, 0)
+        self.assertTrue(metas[0]["recover"])
+        self.assertEqual(metas[0]["recovery_params"]["car_rear_m"], 0.22)
+        self.assertEqual(metas[0]["recovery_params"]["back_distance_m"], 0.3)
+        self.assertEqual(len(metas[0]["recovery_sha256"]), 64)
+
+    def test_auto_route_without_a_map_is_refused(self):
+        tf = types.ModuleType("tf")
+        tf.TransformListener = lambda: object()
+        tf.Exception = type("TfException", (Exception,), {})
+        grid_module = types.ModuleType("nav_msgs.msg")
+        grid_module.OccupancyGrid = object
+        with mock.patch("runtime.smartcity_planner.GraphRefresher.wait_first", lambda self, timeout: False):
+            code, published, commands, metas = run_node(
+                ["--gap", "--config", self.GAP, "--auto-route"],
+                {"tf": tf, "nav_msgs": types.ModuleType("nav_msgs"), "nav_msgs.msg": grid_module})
+        self.assertEqual((code, metas), (1, []))
 
 
 try:

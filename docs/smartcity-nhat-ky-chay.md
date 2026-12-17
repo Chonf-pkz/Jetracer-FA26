@@ -149,6 +149,49 @@ Khớp giả thuyết: ổ đĩa bận làm vòng lái đứng, ghi log ở lu�
 
 **Chưa xác minh:** xe có coi một phần thân xe là vật cản hay không (cần chạy một lần ở chỗ trống, không lái); LiDAR đến mũi xe, bề ngang xe, độ cao mặt quét LiDAR; tốc độ thật của xe; đường rộng bao nhiêu trên sa bàn.
 
+## 17/12/2026, hai lượt từ notebook F2 (đọc lại log trên laptop)
+
+**Đo trên xe** (từ `decision_20261217T102514Z.jsonl` và `decision_20261217T104615Z.jsonl`, `summarize_run.py`). Cả hai chạy bằng nút Tự lái của notebook, `--gap --adaptive-speed`, config `car_front_m` 0,15 lúc đó, **không có hồ sơ phanh** (`braking_limits` null, `high_speed_trial` true).
+
+| | Lượt A (10:25Z, không theo tuyến) | Lượt B (10:46Z, theo hướng tuyến F2) |
+|---|---|---|
+| Thời gian | 59,8 s | 59,8 s |
+| Quãng đường theo lệnh | 19,95 m | 7,76 m |
+| Tốc độ lệnh trung bình | 0,334 m/s | 0,13 m/s |
+| Tốc độ lệnh lớn nhất | **0,80 m/s** (5,9 s trên 0,30 m/s) | **0,80 m/s** (1,9 s trên 0,30 m/s) |
+| Số lần dừng | 0 | 2: `obstacle_too_close`, `route_blocked` |
+| Thời gian ở trạng thái dừng | 0 s | 33,5 s |
+| Khoảng trống phía trước nhỏ nhất | 0,59 m | **0,001 m** |
+| Ngưng giữa hai quyết định dài nhất | 0,19 s | 0,26 s |
+
+Lượt B là "test số 3" bạn báo xe tự dừng và đâm. Diễn biến từ log:
+
+- 4,6 s: dừng `obstacle_too_close`, trống phía trước 0,03 m và bên trái 0,06 m (0,3 s trước đó bên trái còn 0,12 m, lệnh 0,30 m/s, đang lái trái). Xe đã sát vật hoặc tường bên trái khi dừng; tôi chưa biết đó là vật gì.
+- 26,5 s: dừng `route_blocked` ở đoạn 4, trống phía trước 0,456 m, phải 0,453 m, trái 2,0 m. Xe đứng im đến hết 60 s. Đây chính là dòng bạn chụp.
+- Lúc dừng: hướng xe lệch hướng đoạn 2,9°, lệch tuyến 0,06 m, đã đi 0,77 m trên đoạn dài 2,09 m. Tức tuyến còn 1,3 m mới tới góc cua, nhưng LiDAR thấy tường chắn ngang cách mũi 0,45 m, hai bên phải sát tường 0,10 m, trái mở.
+- Bộ chọn hướng chỉ cho lái trong ±45° và đòi trống từ 0,6 m trở lên (`go_distance_m`). Ở 45° phía trái trống 0,56 m nên không hướng nào đạt, xe dừng. Xe không thể quay 90° trong 0,45 m, và chưa biết bán kính quay tối thiểu của xe.
+
+**Kết luận từ log (không phải thử nghiệm sửa):** xe dừng ở góc vì tuyến vẽ tay đặt góc cua xa hơn tường thật khoảng 0,9 m, mà đoạn chỉ chuyển theo tiến độ SLAM. Lùi (`--recover`) gỡ được kẹt này một phần: lùi 0,35 m cho thêm chỗ, nhưng bộ chọn hướng vẫn chỉ cho ±45° nên xe có thể quay lại cùng tường. Cách gốc: lập tuyến từ bản đồ (`--auto-route`) hoặc đo bán kính quay rồi hạ `go_distance_m`. Tôi đã thử một bản sửa "rẽ sớm khi gặp tường" trong `RouteFollower` và bỏ nó, vì bộ chọn hướng vẫn từ chối do giới hạn ±45°.
+
+**Cảnh báo an toàn:** cả hai lượt lệnh lên tới 0,80 m/s dù chưa có số quãng phanh. Khoảng trống 0,001 m ở lượt B nghĩa là xe sát vật. Các lượt sau đặt 0,20 / 0,15 m/s cho đến khi có `smartcity_braking.json`.
+
+## 17/12/2026, các lượt có lùi khi kẹt (`decision_20261217T1307*` đến `T1316*`)
+
+**Đo trên xe** (log đọc lại bằng `summarize_run.py` và đọc từng quyết định). Cả bốn lượt `--recover`, config `creep_speed` 0,06:
+
+| Log | Tốc độ tối đa đặt | Lệnh trung bình | Lần lùi | Số lần dừng | Đảo chiều lái/phút | Trống trước nhỏ nhất |
+|---|---|---|---|---|---|---|
+| T131209Z | 0,15 | 0,109 m/s | 2 | 5 | 23 | 0,02 m |
+| T131416Z | 0,5 | 0,114 m/s | 3 | 6 | 23 | 0,09 m |
+| T131613Z | 0,5 | 0,107 m/s | 3 | 6 | 44 | 0,19 m |
+
+- Lùi chạy được trên xe: lượt 131613 có `state reverse`, `recovery_backup` rồi `recovery_done`, mỗi lần khoảng 3,6 s ở lệnh 0,10 m/s. Ở lần thứ ba khoảng trống sau đuôi từ 0,794 m còn 0,507 m, tức xe lùi thật khoảng 0,29 m (so với 0,36 m theo lệnh): một số đo, chưa lặp lại.
+- Đặt tối đa 0,5 m/s nhưng lệnh trong log chỉ lên tới 0,30 m/s ở `forward` và 0,12 m/s khi né, vì bộ lái giới hạn tốc độ khi chưa có hồ sơ phanh. Trung bình chỉ 0,11 m/s vì xe liên tục né và lùi trong cảnh đặt vật dày.
+- Mỗi lần lùi mất khoảng 5,4 s tính cả chờ 1,4 s trước đó, lùi 3,6 s và đứng 0,5 s. Sau lùi xe nhanh chóng tới cùng chỗ kẹt (ba lần lùi liên tiếp ở lượt 131613).
+- Lệnh lái đảo giữa khoảng −45° và +35° ở hết lái, cứ 0,1 đến 0,5 s (ví dụ 37,4 đến 38,4 s ở lượt 131613).
+
+**Việc đã làm:** lùi nhanh hơn (0,15 m/s, chờ 1,0 s, đứng 0,3 s), giữ phía rẽ và giới hạn tốc độ đổi lệnh lái. Xem mục "Giảm giật lái khi né" trong [bat-dau.md](bat-dau.md). Chưa thử trên xe.
+
 ## Việc cải thiện, theo thứ tự nên làm
 
 | # | Việc | Vì sao | Trạng thái |

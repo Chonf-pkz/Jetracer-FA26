@@ -272,6 +272,175 @@ Lần đầu cho lái phải **kê hổng bánh**: lệnh bẻ lái tối đa (`
 source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --drive --duration 20
 ```
 
+## Giữ tâm đường bằng LiDAR (`--gap --center`)
+
+17/12, **mới kiểm thử giả lập, chưa chạy trên xe.** Thêm lên `--gap` một lớp đo khoảng cách hai bên tường rồi lái về giữa đường ([runtime/lidar_centering.py](../runtime/lidar_centering.py)). Khi phía trước còn thoáng (`reason` = `clear`) xe lái theo trung điểm hai tường; khi gặp cua hoặc vật cản thì `gap_follow` quyết định như cũ. Lái bằng một tường khi bên kia là ngã rẽ, thẳng khi không thấy tường. Log thêm `center_mode`, `center_offset_m` (tim đường so với xe, dương là bên trái), `center_left_m`, `center_right_m`, `center_wall_deg`.
+
+Chép lên xe (PowerShell trên laptop):
+
+```powershell
+scp runtime\lidar_centering.py jetson@jetracer-5:~/smartcity-f1/runtime/
+```
+
+```powershell
+scp tools\decision_node.py jetson@jetracer-5:~/smartcity-f1/
+```
+
+Bước 1, chạy bóng, xe không lái. Đẩy xe bằng tay dọc đường, lúc ở giữa rồi lúc lệch về mỗi bên. `center_offset_m` phải đổi dấu theo bên lệch (xe lệch phải thì dương):
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --center --duration 20 && grep -o '"center_offset_m": [-0-9.]*' "$(ls -t logs/decision_*.jsonl | head -n1)" | awk 'NR%8==1'
+```
+
+Bước 2, kê hổng bánh: lệch xe sang trái thì bánh trước phải bẻ phải, và ngược lại. Bước 3, đặt xe xuống đoạn thẳng của sa bàn, có người đi cạnh:
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --center --drive --duration 30
+```
+
+Đánh giá trên laptop bằng bản đồ đã lưu, không cần xe: `.venv\Scripts\python.exe tools\eval_centering.py tools\f2_recorded_map.json --simulate`. Phần mô phỏng dùng **mô hình quay xe giả định** (bán kính quay chưa đo), chỉ để so hai bộ lái với nhau.
+
+## Lập tuyến theo bản đồ: chọn hướng ở ngã tư và giảm tốc trước cua (`--auto-route`)
+
+17/12, **mới kiểm thử giả lập, chưa chạy trên xe.** Node dựng đồ thị đường tim từ `/map` đang chạy ([runtime/road_graph.py](../runtime/road_graph.py)), lấy vị trí xe từ TF `map → base_footprint`, bám đường tim phía trước 6 m, rẽ theo `--turns` ở từng ngã tư rồi theo `--default-turn`, và hạ tốc độ trước mỗi cua ([runtime/smartcity_planner.py](../runtime/smartcity_planner.py)). Chỉ **hạ** tốc độ mà bộ lái đã chọn, không tăng. Gia tốc phanh dùng để tính (`decel_mps2` 0,25) là giả định, chưa đo. Khi không có pose, xe ra khỏi đồ thị, bản đồ hết (đồ thị chỉ có phần đã quét) hoặc đường bị chặn, bộ lái LiDAR (`--center`) lái thay, và log ghi `route_mode` (`planned` hoặc `base_...`). Đồ thị chỉ có nghĩa khi các khối trong sa bàn được LiDAR vẽ thành tường.
+
+Chép lên xe (PowerShell trên laptop):
+
+```powershell
+scp runtime\road_graph.py runtime\smartcity_planner.py runtime\lidar_centering.py jetson@jetracer-5:~/smartcity-f1/runtime/
+```
+
+```powershell
+scp tools\decision_node.py jetson@jetracer-5:~/smartcity-f1/
+```
+
+Bước 1, chạy bóng, xe không lái, đặt xe ở đường có khối hai bên, đẩy tay dọc đường. Node in kích thước đồ thị và thời gian dựng (xem có chậm trên Jetson không). Log có `route_mode`, `plan_left_m`, `plan_corner_m`, `plan_corner_deg`, `plan_speed_cap`, `plan_turns`:
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --center --auto-route --turns left,right --duration 30 && grep -o '"route_mode": "[a-z_]*"' "$(ls -t logs/decision_*.jsonl | head -n1)" | sort | uniq -c
+```
+
+Bước 2, kê hổng bánh, lặp lại, xem bánh trước bẻ về hướng đường tim. Bước 3, đặt xe xuống đoạn thẳng trước một ngã tư, có người đi cạnh, đổi `--turns` để thử rẽ trái, phải và đi thẳng, thêm `--drive --duration 30`.
+
+Thử trên laptop, không cần xe: `.venv\Scripts\python.exe -m pytest tests\test_smartcity_planner.py tests\test_smartcity_road_graph.py -q`.
+
+## Lùi có giới hạn khi bị kẹt (`--recover`)
+
+17/12, **mới kiểm thử giả lập, chưa chạy trên xe, chưa biết xe có lùi được không.** [runtime/recovery.py](../runtime/recovery.py) bọc bộ lái ngoài cùng. Khi xe đứng yên 1,0 s (bản đầu 1,5 s) với lý do `route_blocked`, `route_behind_car`, `obstacle_too_close` hoặc `no_better_heading`, và LiDAR thấy đủ chỗ phía sau, xe lùi **thẳng** tối đa `--back-distance` (0,35 m) ở 0,15 m/s (bản đầu 0,10 m/s), đứng 0,3 s (bản đầu 0,5 s), rồi bộ lái quyết định lại từ chỗ mới (tuyến được lập lại). Tối đa 3 lần, vẫn kẹt thì đứng yên với `recovery_exhausted`; chạy tiến 3 s thì đếm lại. Không bao giờ lùi khi cảm biến lỗi (scan cũ, ít điểm hợp lệ, mất scan). Lùi bị hủy nếu phía sau còn dưới 8 cm. Quãng lùi là tốc độ lệnh nhân thời gian, chưa đo bằng thước. Bẻ lái khi lùi mặc định 0 vì chưa biết chiều.
+
+**Trong notebook F2:** có ô **Lùi khi kẹt (chưa kiểm trên xe)**, mặc định tắt. Bật thì nút **Tự lái** và **Chạy quan sát** thêm `--recover --car-rear-m 0.157` (hằng `MEASURED_CAR_REAR_M` trong `tools/lidar_session.py`, đo 17/12 một lần). Ở **Chạy quan sát** xe đứng yên nhưng log vẫn ghi lúc nào nó sẽ lùi. Cần chép `tools/lidar_session.py`, `tools/decision_node.py`, `smartcity_f2.ipynb` và `runtime/recovery.py` lên `~/smartcity-f2/`.
+
+Log: mỗi quyết định có `recovery_rear_free_m` (khoảng trống sau đuôi xe) và `recovery_attempt`; lúc lùi `state` là `reverse`, `reason` là `recovery_backup`, rồi `recovery_done` hoặc `recovery_rear_blocked`, `recovery_no_room`, `recovery_exhausted`.
+
+Chép lên xe (PowerShell trên laptop):
+
+```powershell
+scp runtime\recovery.py jetson@jetracer-5:~/smartcity-f1/runtime/
+```
+
+```powershell
+scp tools\decision_node.py jetson@jetracer-5:~/smartcity-f1/
+```
+
+**Trước khi bật `--drive --recover` phải làm đủ ba bước:**
+
+1. Đo `car_rear_m` bằng thước (cách đo ở dưới) và truyền vào `--car-rear-m`. Không có số này node từ chối chạy.
+2. Kiểm tra LiDAR có thấy đuôi xe mình không: đặt xe ở chỗ trống hoàn toàn (không vật trong 1,5 m phía sau), chạy bóng 8 giây. `recovery_rear_free_m` phải gần 1,0 (bằng `look_back_m`). Thấp hơn nghĩa là thân hoặc pin che LiDAR phía sau, **chưa được dùng `--recover`**.
+
+```bash
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --recover --car-rear-m 0.157 --duration 8 && grep -o '"recovery_rear_free_m": [0-9.]*' "$(ls -t logs/decision_*.jsonl | head -n1)" | sort | uniq -c
+```
+
+(`0.157` là số đo ngày 17/12 bằng `tools/measure_clearance.py`, một lần, sát ngưỡng 0,15 m của LiDAR.)
+
+3. **Kê hổng bánh** và gây kẹt (đặt tấm chắn phía trước cách 0,3 m, trống phía sau) rồi chạy `--drive --recover --car-rear-m <số đo> --duration 20`. Phải thấy bánh quay **lùi** sau khoảng 1,5 s. Nếu bánh quay tiến hoặc không quay thì dừng ngay, báo lại: chưa chắc `linear.x` âm là lùi trên xe này.
+
+Chỉ sau đó mới đặt xe xuống sàn, trống phía sau ít nhất 1 m, có người đứng cạnh.
+
+## Giảm giật lái khi né (`steer_rate`, `side_hold_scans`)
+
+17/12, kiểm thử giả lập; **chưa thử trên xe**. Các log `decision_20261217T1312*` và `T1316*` (cruise 0,5, có lùi) cho thấy hướng chọn đổi giữa khoảng −45° và +35° ở **hết lái** (±0,6) cứ 0,1 đến 0,5 s: đây là "rẽ phải liên tục điều chỉnh". Hai khóa mới trong `configs/smartcity_gap.json` (config cũ thiếu khóa vẫn nạp được, đặt 0 là tắt):
+
+- `side_hold_scans` 10: sau khi chọn một phía thì giữ phía đó 10 scan (1,25 s) nếu phía đó còn hướng thông.
+- `steer_rate` 0,2: lệnh lái không đổi quá 0,2 giữa hai scan. Đảo từ hết lái này sang hết lái kia mất khoảng 6 scan (0,75 s). Cả hai giá trị **là số khởi điểm**, tốc độ quay thật của servo lái chưa đo.
+
+Trên sa bàn vẽ tay với xe động học mô phỏng (mô hình quay xe là giả định), tổng số lần đảo chiều lái trên 9 tổ hợp vị trí xe và hộp: 9 lần khi không dùng gì, 7 khi chỉ giữ phía, 4 khi chỉ giới hạn tốc độ đổi lệnh, 4 khi dùng cả hai, không lần nào chạm. Nếu xe phản ứng chậm quá với vật xuất hiện đột ngột, hạ `side_hold_scans` hoặc nâng `steer_rate` (tối đa 0,6 là bỏ giới hạn thực tế).
+
+Sau mỗi lần lùi, bộ lái xóa phía rẽ đã nhớ, để lần thử sau không bị buộc theo hướng vừa kẹt.
+
+Chép lên xe (PowerShell):
+
+```powershell
+scp runtime/gap_follow.py runtime/recovery.py jetson@jetracer-5:~/smartcity-f2/runtime/
+```
+
+```powershell
+scp configs/smartcity_gap.json jetson@jetracer-5:~/smartcity-f2/
+```
+
+## Xe nhích quá chậm sát vật cản (`creep_speed`)
+
+17/12, kiểm thử giả lập; chưa thử trên xe. Log `decision_20261217T124641Z` (đọc lại trên laptop) có một đoạn **12,9 s** xe lệnh 0,011 đến 0,033 m/s với trống phía trước 0,21 đến 0,24 m: tốc độ thích ứng giảm tuyến tính về 0 khi trống tiến về `stop_distance_m` 0,2 m, nên xe nhích vô tận dù hướng đi còn thông. Khóa mới `creep_speed` trong `configs/smartcity_gap.json` (0,06 m/s, **số khởi điểm chưa đo**) đặt sàn tốc độ khi hướng còn thông và trống lớn hơn `stop_distance_m` cộng 0,01 m (bản đầu dùng 0,03 m và xe vẫn đứng ở trống 0,225 m, trong dải 0,20 đến 0,23, vì tốc độ ở đó còn 0,0075 m/s). Các luật dừng không đổi. Ngoài ra `--recover` coi việc lệnh dưới 0,03 m/s mà không dừng trong 1,5 s là kẹt và lùi. Đặt 0 để về hành vi cũ. Notebook tự hạ nó xuống bằng "Khi né/chậm" nếu bạn đặt tốc độ đó nhỏ hơn.
+
+Chưa biết tốc độ nhỏ nhất mà động cơ thật sự quay (vùng chết của ga). Thử 0,05 đến 0,08 và giữ số nhỏ nhất làm xe nhích đều. Chép lên xe (PowerShell):
+
+```powershell
+scp runtime/gap_follow.py jetson@jetracer-5:~/smartcity-f2/runtime/
+```
+
+```powershell
+scp configs/smartcity_gap.json tools/lidar_session.py jetson@jetracer-5:~/smartcity-f2/
+```
+
+## Cách đo `car_front_m`, `car_rear_m`, nửa bề rộng và quãng phanh
+
+**Quy ước:** trong config hiện tại `lidar_x_m` = 0, tức gốc của hệ tọa độ xe là **tâm trục quay của LiDAR**. Vì vậy `car_front_m` là khoảng từ tâm LiDAR tới điểm xa nhất phía trước của xe, `car_rear_m` là tới điểm xa nhất phía sau. Tính cả bộ phận nhô ra (cản, bánh, camera, dây).
+
+**Đo `car_front_m` và `car_rear_m` (thước, 5 phút):**
+
+1. Đặt xe trên mặt phẳng, trải một tờ giấy dài dưới xe. Treo dây dọi từ tâm trục LiDAR xuống giấy và đánh dấu điểm O.
+2. Dùng ê-ke dựng một đường thẳng đứng chạm điểm xa nhất phía trước của xe rồi đánh dấu lên giấy (điểm F). Làm tương tự phía sau (điểm R).
+3. Rút xe ra, đo O đến F và O đến R dọc theo trục xe bằng thước. Ghi theo mm, làm hai lần lấy số lớn hơn.
+4. **Kiểm chéo bằng LiDAR:** đặt tấm chắn phẳng (cao hơn mặt quét, rộng khoảng 80 cm) vuông góc trước xe cách khoảng 0,5 m. Đo bằng thước (a) từ mũi xe tới tấm chắn và (b) từ tâm LiDAR tới tấm chắn; `car_front_m` = b − a. Hai cách phải lệch dưới 1 cm. Làm tương tự phía sau cho `car_rear_m`.
+5. Cũng đo nửa bề rộng lớn nhất của xe (tính cả bánh) để điền `car_half_width_m`, và độ lệch ngang của LiDAR so với trục xe (nếu có, điền `lidar_y_m`). Ghi nguồn số đo vào `provenance` của `configs/smartcity_gap.json` và `configs/smartcity_avoidance.json`, chép lên xe, chạy lại test.
+
+**Đo quãng phanh (quãng dừng) cho từng tốc độ (bài 4 của F2):**
+
+Cần số này vì thể lệ không cho vượt 0,30 m/s khi chưa có (xem mục Ga thích ứng trong [smartcity-f2.md](smartcity-f2.md)), và vì ngưỡng dừng an toàn phải suy ra từ nó. **Không cần thước**: quãng dừng lấy từ chính log, bằng khoảng trống LiDAR ngay lúc có lệnh dừng trừ khoảng trống khi xe đã đứng yên (cùng một tấm chắn nên `car_front_m` triệt tiêu). Kiểm thử giả lập; chưa chạy trên xe.
+
+Cấu hình thử (`tools/make_braketest_config.py`, đã tạo sẵn trong `configs/braketest/`): mỗi nấc 0,15 / 0,20 / 0,25 / 0,30 m/s một file, tốc độ lệnh **không đổi**, dừng khi còn 0,6 đến 0,8 m trước tấm chắn, **không có hướng rẽ** (`max_heading_deg` 5, nên gặp tấm chắn chỉ có dừng, không né), không `--adaptive-speed`, không `--recover`. Chỉ dùng để đo, không dùng khi thi.
+
+1. Điều kiện: đúng mặt sa bàn thi, pin sạc đầy (pin yếu làm xe phanh khác), cùng loại bánh và tải như khi thi. Mở notebook F2, bấm **Khởi động ROS** (cần `/jetracer` và `/scan`), **không** có lượt tự lái đang chạy.
+2. Tấm chắn: vật **mềm** (xốp, bìa) cao hơn mặt quét LiDAR, **rộng ít nhất 1,2 m**, phẳng, vuông góc với hướng xe, không chừa khe. Đặt cách tâm LiDAR **khoảng 1,8 m** (LiDAR thấy xa tối đa 2,0 m). Xe thẳng hướng vào chính giữa. Một người đứng cạnh xe, tay sẵn sàng bấm công tắc nguồn motor.
+3. Chép lên xe (xem lệnh bên dưới), rồi **trên Jetson** chạy một lượt mỗi lần, bắt đầu từ nấc 0,15:
+   `cd ~/smartcity-f2 && python decision_node.py --gap --config braketest/smartcity_braketest_0.15.json --drive --duration 25 --countdown 5`
+   (đặt `source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost` trước, như các lệnh khác). Xe chạy thẳng, dừng trước tấm chắn, đứng yên đến hết 25 s. Đặt lại xe cách tấm chắn 1,8 m cho lượt kế tiếp.
+4. **Ít nhất 5 lượt mỗi nấc**, xe không chạm tấm chắn. Chỉ lên nấc cao hơn khi nấc hiện tại không chạm và quãng dừng ổn định. Nếu thấy xe dừng sát tấm chắn (dưới 0,2 m) thì **dừng ở nấc đó**, không lên nấc cao hơn.
+5. Kéo log về laptop và tính (PowerShell trên laptop), công cụ tự chọn các log của bài thử này, bỏ lượt hỏng (xe đang rẽ trước khi dừng, log kết thúc trước khi xe đứng yên, tốc độ chưa ổn định), bỏ nấc dưới 5 lượt:
+
+```powershell
+.venv\Scripts\python.exe tools\braking_table.py D:\JetRacer-bags --vehicle jetracer-5 --margin 0.10 --out smartcity_braking.json
+```
+
+6. Chép `smartcity_braking.json` lên `~/smartcity-f2/` (hostname trong file phải trùng `jetracer-5`). Tốc độ trong bảng là tốc độ **lệnh** ngay trước lần dừng, không phải tốc độ đo; số của nấc là quãng dừng **lớn nhất** trong các lượt của nấc đó. Quãng này gồm độ trễ phát hiện, xử lý và quãng trôi của bánh, đúng thứ `smartcity_braking.json` cần.
+7. Số đo có sai số: LiDAR 8 Hz (mỗi scan cách 0,125 s) và `range_min` 0,15 m, nên quãng dừng có độ phân giải khoảng 1 scan nhân tốc độ (0,02 m ở 0,15 m/s, 0,04 m ở 0,30 m/s). Với `margin_m` 0,10 là đủ bù, nhưng ghi số này vào paper như một giới hạn của phép đo.
+
+Cách cũ có thước vẫn dùng được: viết `runs.csv`, mỗi lượt một dòng `đường_dẫn_log,b` (b là khoảng mét đo bằng thước từ tâm LiDAR đến tấm chắn khi xe đã đứng), rồi chạy `braking_table.py runs.csv ...` như trên; công cụ tính quãng dừng = `free` + `car_front_m` − b.
+
+Chép cấu hình thử lên xe (PowerShell trên laptop, bạn nhập mật khẩu):
+
+```powershell
+scp -r configs\braketest jetson@jetracer-5:~/smartcity-f2/
+```
+
+Kéo log về sau khi chạy xong:
+
+```powershell
+scp "jetson@jetracer-5:~/smartcity-f2/logs/decision_*" D:\JetRacer-bags\
+```
+
+8. Muốn quãng trôi khi lùi: làm tương tự nhưng cho lùi (sau khi bước 3 của phần `--recover` đạt) và đo thước từ vạch dán lúc phát lệnh dừng.
+
 ## Chốt F1 khi xe tự lái
 
 Một lượt có đủ camera, LiDAR, quyết định và chuyển động **thật** của xe. Kiểm tra phiên `slam.launch` đang phát cả `/scan` và `/csi_cam_0/image_raw`. Đặt xe ở **điểm bắt đầu trên sa bàn**, đầu xe hướng về phía đi, sẵn sàng đi cạnh xe.
@@ -455,6 +624,8 @@ sudo poweroff
 5. Khi node chạy bóng cho quyết định đúng, mới tính tới việc cho nó lái.
 6. Hỏi BTC Technical Guideline (định dạng log, tham số được chỉnh).
 7. Bắt đầu Technical Paper.
+
+**Cập nhật 17/12 (F2):** bài 1 (né vật) và bài 2 (lùi gỡ kẹt) xong theo người chạy báo, có log. Còn bài 3 (lỗi cảm biến), bài 4 (quãng dừng ở từng nấc, rồi `braking_table.py`), bài 5 (tốc độ thật bằng thước) và bài 6 (một lượt dài có log). Chi tiết ở [checklist F2](smartcity-f2.md#checklist-thử-trên-sa-bàn). Mục 2 ở trên đã đo bằng LiDAR 17/12: `car_front_m` 0,13 và `car_rear_m` 0,157 (sai số khoảng ±0,03 m); `car_half_width_m` vẫn chưa đo.
 
 ## Kiểm tra code trên laptop
 

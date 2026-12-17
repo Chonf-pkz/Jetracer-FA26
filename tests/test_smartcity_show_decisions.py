@@ -25,7 +25,8 @@ class BlockerTests(unittest.TestCase):
         distance, blocker = side_blocker([wall], -1, config["look_ahead_m"], config)
         self.assertLess(distance, 0.04)
         self.assertEqual(blocker["y_m"], -0.2)
-        self.assertEqual(blocker["from_nose_m"], [-0.45, 0.72])
+        front = config["car_front_m"]  # the wall spans x = -0.30 .. 0.87 m from the LiDAR
+        self.assertEqual(blocker["from_nose_m"], [round(-0.30 - front, 2), round(0.87 - front, 2)])
         self.assertEqual(blocker["points"], len(wall))
         self.assertEqual(nearest_blocker([wall], 0.0, config), (config["look_ahead_m"], None))
 

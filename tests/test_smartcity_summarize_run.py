@@ -74,3 +74,26 @@ class SummariseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReverseTests(unittest.TestCase):
+    def test_backing_out_is_counted_separately_and_does_not_reduce_the_way_forward(self):
+        def rev(wall, linear, reason="recovery_backup", rear=0.6):
+            record = rec(wall, "reverse" if linear < 0 else "stop", linear, reason=reason)
+            record["decision"]["recovery_rear_free_m"] = rear
+            return record
+        records = [rec(0.0, "forward"), rec(1.0, "stop", 0.0, reason="route_blocked"),
+                   rev(2.0, -0.10, rear=0.5), rev(3.0, -0.10, rear=0.4), rev(4.0, 0.0, "recovery_done", 0.4),
+                   rec(5.0, "forward"), rec(6.0, "forward")]
+        s = summarize_run.summarise_log(records)
+        self.assertEqual(s["backups"], 1)
+        self.assertEqual(s["reverse_s"], 2.0)
+        self.assertEqual(s["reverse_distance_m"], 0.2)
+        self.assertEqual(s["commanded_distance_m"], 0.30)  # 2 s forward at 0.15, nothing subtracted
+        self.assertEqual(s["min_rear_free_m"], 0.4)
+        for r in records:
+            if r["decision"]["state"] == "reverse":
+                r["decision"]["free_m"] = {"left": None, "center": None, "right": None}  # as BackUpRecovery logs it
+        self.assertEqual(summarize_run.summarise_log(records)["min_center_free_m"], 2.0)
+        self.assertEqual(s["recovery_exhausted"], 0)
+        self.assertTrue(any("lui khi ket: 1 lan" in line for line in summarize_run.format_report("x", s)))

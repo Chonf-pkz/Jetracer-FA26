@@ -31,9 +31,12 @@ def summarise_log(records):
     if len(records) < 2:
         raise ValueError("need at least 2 decisions")
     states, driving_s, distance_m, stops = {}, 0.0, 0.0, []
+    reverse_s = reverse_m = 0.0
+    backups = exhausted = 0
+    min_rear = None
     flips = steer_flips = 0
     centers, max_steer = [], 0.0
-    previous_state, previous_sign = None, None
+    previous_state, previous_sign, previous_reason = None, None, None
     gaps = [b["wall_s"] - a["wall_s"] for a, b in zip(records, records[1:])]
     for index, record in enumerate(records):
         decision = record["decision"]
@@ -43,9 +46,21 @@ def summarise_log(records):
         else:
             step = 0.0
         states[state] = states.get(state, 0.0) + step
+        linear = float(decision.get("linear", 0.0))
         if decision.get("driving"):
             driving_s += step
-            distance_m += step * float(decision.get("linear", 0.0))
+            if linear >= 0.0:
+                distance_m += step * linear
+            else:  # backing out: path length, not subtracted from the way forward
+                reverse_s += step
+                reverse_m += step * -linear
+        if state == "reverse" and previous_state != "reverse":
+            backups += 1
+        if decision.get("reason") == "recovery_exhausted" and previous_reason != "recovery_exhausted":
+            exhausted += 1
+        rear = decision.get("recovery_rear_free_m")
+        if rear is not None and (min_rear is None or rear < min_rear):
+            min_rear = rear
         if previous_state is not None and state != previous_state:
             flips += 1
             if state == "stop":
@@ -57,9 +72,9 @@ def summarise_log(records):
         sign = _sign(angular)
         if previous_sign is not None and sign != previous_sign:
             steer_flips += 1
-        previous_state, previous_sign = state, sign
+        previous_state, previous_sign, previous_reason = state, sign, decision.get("reason")
         free = decision.get("free_m")
-        if free and "center" in free:
+        if free and free.get("center") is not None:  # reverse decisions carry no forward clearance
             centers.append(free["center"])
     duration = records[-1]["wall_s"] - records[0]["wall_s"]
     minutes = duration / 60.0 if duration > 0 else None
@@ -69,7 +84,13 @@ def summarise_log(records):
         "rate_hz": round(len(records) / duration, 1) if duration > 0 else None,
         "driving_s": round(driving_s, 1),
         "commanded_distance_m": round(distance_m, 2),
-        "commanded_mean_speed_mps": round(distance_m / driving_s, 3) if driving_s > 0 else None,
+        "commanded_mean_speed_mps": (round(distance_m / (driving_s - reverse_s), 3)
+                                     if driving_s - reverse_s > 0 else None),
+        "reverse_s": round(reverse_s, 1),
+        "reverse_distance_m": round(reverse_m, 2),
+        "backups": backups,
+        "recovery_exhausted": exhausted,
+        "min_rear_free_m": round(min_rear, 3) if min_rear is not None else None,
         "state_seconds": dict((k, round(v, 1)) for k, v in states.items()),
         "stops": stops,
         "state_changes_per_min": round(flips / minutes, 1) if minutes else None,
@@ -90,6 +111,10 @@ def format_report(name, summary):
                  summary["duration_s"], summary["decisions"], summary["rate_hz"], summary["driving_s"]),
              "  quang duong THEO LENH {} m, toc do TB theo lenh {} m/s (khong phai do that)".format(
                  summary["commanded_distance_m"], summary["commanded_mean_speed_mps"]),
+             "  lui khi ket: {} lan, {} s, {} m THEO LENH (khong phai do that), het so lan cho phep {} lan, "
+             "khoang trong sau xe nho nhat {} m".format(summary["backups"], summary["reverse_s"],
+                                                        summary["reverse_distance_m"], summary["recovery_exhausted"],
+                                                        summary["min_rear_free_m"]),
              "  thoi gian moi trang thai (s): " + ", ".join(
                  "{} {}".format(k, v) for k, v in sorted(summary["state_seconds"].items())),
              "  lan dung: {}{}".format(len(summary["stops"]),

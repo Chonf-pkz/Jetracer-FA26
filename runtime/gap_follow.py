@@ -39,6 +39,14 @@ POSITIVE_KEYS = (
     "max_heading_deg", "heading_step_deg", "min_cluster_points",
 )
 NOTE_KEYS = ("schema_version", "provenance")
+# Optional, so a config written before they existed still loads. creep_speed: the least speed commanded while the
+# heading is still passable (above stop_distance_m + CREEP_MARGIN_M, which is 0.01 m); 0 keeps the old behaviour where adaptive speed
+# falls to zero as the clearance falls to stop_distance_m, which made the car crawl at 1 cm/s beside an obstacle.
+# steer_rate: the most the angular command may change between two scans (0 = off). side_hold_scans: after the car
+# turns to one side it keeps to that side for this many scans while that side still has an open heading (0 = off).
+# Both stop the zig-zag seen 17/12: heading flipped between -45 and +35 degrees every 0.1 to 0.5 s, full lock each way.
+OPTIONAL_FLOAT_KEYS = ("creep_speed", "steer_rate", "side_hold_scans")
+CREEP_MARGIN_M = 0.01  # about one scan of travel at creep speed; a wider band left the car stalled inside it
 KEEP_SIDE_PENALTY_DEG = 20.0  # how much harder a turn may be before the car changes its mind
 TRIAL_CLEAR_SCANS = 4
 TRIAL_SPEED_STEP_MPS = 0.10
@@ -48,7 +56,7 @@ TRIAL_FRONT_SECTOR_COS = math.cos(math.radians(8.0))
 
 def validate_config(config):
     """Return the parameters only; every one is required, unknown keys are errors."""
-    unknown = sorted(set(config) - set(FLOAT_KEYS) - set(INT_KEYS) - set(NOTE_KEYS))
+    unknown = sorted(set(config) - set(FLOAT_KEYS) - set(INT_KEYS) - set(NOTE_KEYS) - set(OPTIONAL_FLOAT_KEYS))
     if unknown:
         raise ValueError("unknown config keys: {}".format(", ".join(unknown)))
     missing = sorted(set(FLOAT_KEYS + INT_KEYS) - set(config))
@@ -68,7 +76,14 @@ def validate_config(config):
             raise ValueError("{} must not be negative".format(key))
     if not config["stop_distance_m"] < config["go_distance_m"] <= config["slow_distance_m"] <= config["look_ahead_m"]:
         raise ValueError("need stop_distance_m < go_distance_m <= slow_distance_m <= look_ahead_m")
-    return dict((key, config[key]) for key in FLOAT_KEYS + INT_KEYS)
+    for key in OPTIONAL_FLOAT_KEYS:
+        if key in config and not _is_number(config[key]):
+            raise ValueError("{} must be a finite number".format(key))
+    if config.get("creep_speed", 0.0) < 0 or config.get("creep_speed", 0.0) > config["slow_speed"]:
+        raise ValueError("creep_speed must be between 0 and slow_speed")
+    if config.get("steer_rate", 0.0) < 0 or config.get("side_hold_scans", 0.0) < 0:
+        raise ValueError("steer_rate and side_hold_scans must not be negative")
+    return dict((key, config[key]) for key in FLOAT_KEYS + INT_KEYS + tuple(k for k in OPTIONAL_FLOAT_KEYS if k in config))
 
 
 def load_config(path):
@@ -90,6 +105,8 @@ class GapFollower(object):
         if self.high_speed_trial:
             self.config["max_scan_age_s"] = min(self.config["max_scan_age_s"], TRIAL_MAX_SCAN_AGE_S)
         self.previous_heading = 0.0
+        self._last_angular = 0.0
+        self._hold_left = 0
         step, limit = self.config["heading_step_deg"], self.config["max_heading_deg"]
         headings = [0.0]
         for index in range(1, int(limit // step) + 1):
@@ -152,6 +169,9 @@ class GapFollower(object):
                 heading, linear, angular = 0.0, 0.0, 0.0
             else:
                 linear = self._adaptive_linear(available, angular)
+                creep = config.get("creep_speed", 0.0)
+                if creep and linear < creep and available > config["stop_distance_m"] + CREEP_MARGIN_M:
+                    linear = creep  # never crawl below this while the heading is passable; stop rules still apply
                 if config["cruise_speed"] > MAX_UNCALIBRATED_SPEED_MPS and state != FORWARD:
                     self.clear_scans = 0
                     linear = min(linear, config["slow_speed"])
@@ -165,6 +185,12 @@ class GapFollower(object):
                         heading, angular = 0.0, 0.0
         if reason in ("route_corner", "route_detour", "route_rejoin", "route_direction_turn", "route_direction_avoid"):
             linear = min(linear, config["slow_speed"])
+        rate = config.get("steer_rate", 0.0)
+        if state == STOP:
+            self._last_angular = 0.0
+        elif rate:
+            angular = max(self._last_angular - rate, min(self._last_angular + rate, angular))
+            self._last_angular = angular
         return {
             "state": state, "reason": reason, "linear": linear, "angular": angular,
             "heading_deg": heading,
@@ -229,6 +255,8 @@ class GapFollower(object):
     def _choose(self, free):
         config = self.config
         center = free[0.0]
+        if self._hold_left > 0:
+            self._hold_left -= 1
         if center < config["stop_distance_m"]:
             return self._stop("obstacle_too_close") + (0.0,)
         if (self.adaptive_speed and self.previous_heading
@@ -238,6 +266,7 @@ class GapFollower(object):
             return state, "keep_gap_heading", self.previous_heading
         if center >= config["slow_distance_m"]:
             self.side = 0
+            self._hold_left = 0
             self.previous_heading = 0.0
             return FORWARD, "clear", 0.0
         # Turn early (an Ackermann car needs room): first look for a heading that is free as
@@ -257,8 +286,15 @@ class GapFollower(object):
             other_side = self.side and h * self.side < 0
             return (abs(h) + (KEEP_SIDE_PENALTY_DEG if other_side else 0.0), -free[h], -h)
 
+        if self._hold_left > 0 and self.side:
+            same_side = [h for h in open_headings if h * self.side > 0]
+            if same_side:
+                open_headings = same_side
         heading = min(open_headings, key=cost)
-        self.side = 1 if heading > 0 else -1
+        new_side = 1 if heading > 0 else -1
+        if new_side != self.side:
+            self._hold_left = int(config.get("side_hold_scans", 0))
+        self.side = new_side
         self.previous_heading = heading
         if heading > 0:
             return AVOID_LEFT, "gap_left", heading

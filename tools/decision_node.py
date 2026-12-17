@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import socket
 import sys
@@ -34,8 +35,11 @@ ROOT = HERE if os.path.isdir(os.path.join(HERE, "runtime")) else os.path.dirname
 sys.path.insert(0, ROOT)
 
 from runtime import gap_follow  # noqa: E402
+from runtime.lidar_centering import CenteringFollower  # noqa: E402
 from runtime.decision_log import DecisionLog  # noqa: E402
 from runtime.obstacle_avoidance import Avoider, load_config  # noqa: E402
+from runtime.recovery import BackUpRecovery  # noqa: E402
+from runtime.smartcity_planner import GraphRefresher, PlannedRouteFollower  # noqa: E402
 from runtime.smartcity_route import RouteFollower, WAYPOINT_RADIUS_M, live_pose, load_route  # noqa: E402
 from runtime.smartcity_saved_map import compose, load_registration, load_saved_map  # noqa: E402
 from runtime.smartcity_speed import validate_trial_speeds  # noqa: E402
@@ -141,6 +145,26 @@ def parse_args(argv):
                         help="follow the largest free heading instead of the fixed avoidance lanes")
     parser.add_argument("--config", help="default: smartcity_avoidance.json, or smartcity_gap.json with --gap")
     parser.add_argument("--adaptive-speed", action="store_true", help="adjust gap speed for clearance and steering")
+    parser.add_argument("--center", action="store_true",
+                        help="with --gap: keep the car between the walls using the LiDAR (runtime/lidar_centering.py)")
+    parser.add_argument("--auto-route", action="store_true",
+                        help="with --gap: plan the road ahead from the live /map and pose (runtime/smartcity_planner.py): "
+                             "centre line, the junction turns from --turns, slowing before corners")
+    parser.add_argument("--turns", default="",
+                        help="with --auto-route: turns for the next junctions, e.g. left,straight,right")
+    parser.add_argument("--default-turn", default="straight", choices=("left", "straight", "right"),
+                        help="with --auto-route: turn at a junction once --turns has run out")
+    parser.add_argument("--recover", action="store_true",
+                        help="with --gap: when stuck (route_blocked, obstacle_too_close ...) back straight out a "
+                             "short way, if the LiDAR sees room behind, then decide again (runtime/recovery.py). "
+                             "Needs --car-rear-m. Reverse is NOT verified on the car: raise the wheels first")
+    parser.add_argument("--car-rear-m", type=float,
+                        help="with --recover: ruler-measured distance from the LiDAR centre to the car's rear end, m")
+    parser.add_argument("--back-distance", type=float, default=0.35,
+                        help="with --recover: the furthest one back-up goes, m (default 0.35)")
+    parser.add_argument("--map-topic", default="/map")
+    parser.add_argument("--map-refresh-s", type=float, default=5.0,
+                        help="with --auto-route: rebuild the road graph from the newest map this often")
     parser.add_argument("--braking-profile", help="per-vehicle measured speed/stopping-distance JSON")
     parser.add_argument("--route-file", help="waypoints saved on the current ROS map by the F2 dashboard")
     parser.add_argument("--saved-map", help="F2 saved map and route bundle")
@@ -176,8 +200,23 @@ def main(argv=None):
         print("Refused: --countdown must be between {} and {} seconds".format(COUNTDOWN_S, MAX_COUNTDOWN_S),
               file=sys.stderr)
         return 1
-    if (args.adaptive_speed or args.route_file or args.saved_map or args.braking_profile) and not args.gap:
-        print("Refused: F2 route and adaptive speed options require --gap.", file=sys.stderr)
+    needs_gap = (args.adaptive_speed or args.center or args.auto_route or args.recover or args.route_file or args.saved_map or
+                 args.braking_profile)
+    if needs_gap and not args.gap:
+        print("Refused: F2 route, centering and adaptive speed options require --gap.", file=sys.stderr)
+        return 1
+    if args.recover and not args.car_rear_m:
+        print("Refused: --recover needs --car-rear-m (measure LiDAR centre to rear end with a ruler).", file=sys.stderr)
+        return 1
+    if args.car_rear_m and not args.recover:
+        print("Refused: --car-rear-m only goes with --recover.", file=sys.stderr)
+        return 1
+    turns = [t.strip() for t in args.turns.split(",") if t.strip()]
+    if any(t not in ("left", "straight", "right") for t in turns) or (turns and not args.auto_route):
+        print("Refused: --turns needs --auto-route and only left, straight or right.", file=sys.stderr)
+        return 1
+    if args.auto_route and (args.route_file or args.saved_map or args.route_direction):
+        print("Refused: --auto-route cannot be combined with a drawn or saved route.", file=sys.stderr)
         return 1
     if args.route_direction and not (args.route_file or args.saved_map):
         print("Refused: --route-direction requires a live or saved route.", file=sys.stderr)
@@ -192,6 +231,9 @@ def main(argv=None):
     route = None
     braking_profile = None
     high_speed_trial = False
+    centering_params = None
+    recovery_params = None
+    planner_params = None
     saved_grid = None
     try:
         config = gap_follow.load_config(args.config) if args.gap else load_config(args.config)
@@ -203,8 +245,43 @@ def main(argv=None):
             avoider = gap_follow.GapFollower(config, sides, adaptive_speed=args.adaptive_speed,
                                            braking_profile=braking_profile)
             high_speed_trial = avoider.high_speed_trial
+            if args.center:
+                avoider = CenteringFollower(avoider)
+                centering_params = avoider.params
         else:
             avoider = Avoider(config, sides)
+        graph_source = None
+        if args.auto_route:
+            import tf
+            from nav_msgs.msg import OccupancyGrid
+            latest = {}
+            rospy.Subscriber(args.map_topic, OccupancyGrid, lambda message: latest.update(message=message),
+                             queue_size=1)
+            listener = tf.TransformListener()
+
+            def get_grid():
+                message = latest.get("message")
+                if message is None:
+                    return None
+                info = message.info
+                q = info.origin.orientation
+                yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+                return ((message.header.stamp.to_nsec(), info.width, info.height), message.data, info.width,
+                        info.height, info.resolution, (info.origin.position.x, info.origin.position.y, yaw))
+
+            def get_pose():
+                try:
+                    return live_pose(listener, rospy)
+                except tf.Exception:
+                    return None
+
+            graph_source = GraphRefresher(get_grid, args.map_refresh_s).start()
+            print("Waiting for {} to build the road graph ...".format(args.map_topic))
+            if not graph_source.wait_first(15.0):
+                raise ValueError("no {} message in 15 s, so no road graph".format(args.map_topic))
+            avoider = PlannedRouteFollower(avoider, lambda: graph_source.graph, get_pose, turns, args.default_turn)
+            planner_params = avoider.params
+            print("Road graph: {} (built in {:.2f} s)".format(graph_source.graph.summary(), graph_source.build_s))
         if args.route_file or args.saved_map:
             import rosgraph
             import tf
@@ -245,6 +322,9 @@ def main(argv=None):
             route = RouteFollower(avoider, points, get_pose, direction_only=args.route_direction)
             check_route_start(route, rospy, attempts=30)
             avoider = route
+        if args.recover:  # outermost, so it sees the final decision of whatever drives
+            avoider = BackUpRecovery(avoider, args.car_rear_m, {"back_distance_m": args.back_distance})
+            recovery_params = dict(avoider.params, car_rear_m=avoider.car_rear_m)
         if not os.path.isdir(args.log_dir):
             os.makedirs(args.log_dir)
         started = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -261,6 +341,17 @@ def main(argv=None):
         "logic": logic,
         "logic_sha256": _sha256(os.path.join(ROOT, "runtime", logic + ".py")),
         "adaptive_speed": args.adaptive_speed,
+        "auto_route": args.auto_route,
+        "turns": turns, "default_turn": args.default_turn,
+        "planner_params": planner_params,
+        "planner_sha256": _sha256(os.path.join(ROOT, "runtime", "smartcity_planner.py")) if args.auto_route else None,
+        "road_graph_sha256": _sha256(os.path.join(ROOT, "runtime", "road_graph.py")) if args.auto_route else None,
+        "map_topic": args.map_topic if args.auto_route else None,
+        "recover": args.recover, "recovery_params": recovery_params,
+        "recovery_sha256": _sha256(os.path.join(ROOT, "runtime", "recovery.py")) if args.recover else None,
+        "centering": args.center,
+        "centering_params": centering_params,
+        "centering_sha256": _sha256(os.path.join(ROOT, "runtime", "lidar_centering.py")) if args.center else None,
         "high_speed_trial": high_speed_trial,
         "effective_max_scan_age_s": avoider.config["max_scan_age_s"],
         "braking_limits": braking_profile.samples if braking_profile is not None else None,

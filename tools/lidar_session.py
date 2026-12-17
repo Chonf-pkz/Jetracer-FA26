@@ -14,6 +14,9 @@ from runtime.smartcity_speed import MAX_TRIAL_SPEED_MPS, MAX_UNCALIBRATED_SPEED_
 SCAN_TOPIC = "/scan"
 IMAGE_TOPIC = "/csi_cam_0/image_raw"
 MAX_NOTEBOOK_SPEED_MPS = MAX_TRIAL_SPEED_MPS
+# LiDAR centre to the car's tail, measured 2026-12-17 with tools/measure_clearance.py (tail against a wall,
+# 0.157 m, one reading, next to the LiDAR's 0.15 m minimum range). Used only by the back-up recovery.
+MEASURED_CAR_REAR_M = 0.157
 STACK_NODES = {"/rplidarNode", "/jetracer", "/csi_cam_0", "/slam_gmapping",
                "/odom_ekf_node", "/robot_pose_ekf", "/base_footprint_to_imu",
                "/base_footprint_to_laser"}
@@ -171,7 +174,7 @@ class LidarSession:
         return "\n".join(messages)
 
     def start_decision(self, drive=False, duration=8, speeds=None, adaptive_speed=False,
-                       route=False, saved_route=False):
+                       route=False, saved_route=False, recover=False):
         if not isinstance(duration, int) or not 1 <= duration <= 300:
             raise ValueError("Thời lượng phải là số nguyên từ 1 đến 300 giây.")
         braking_path = None
@@ -206,6 +209,8 @@ class LidarSession:
             argv.append("--adaptive-speed")
         if braking_path is not None:
             argv.extend(["--braking-profile", str(braking_path)])
+        if recover:
+            argv.extend(["--recover", "--car-rear-m", str(MEASURED_CAR_REAR_M)])
         if saved_route:
             saved_map = self.root / "logs" / "f2_saved_map.json"
             registration = self.root / "logs" / "f2_registration.json"
@@ -228,6 +233,8 @@ class LidarSession:
             if config is None:
                 config = self._gap_config()
             config.update(cruise_speed=cruise, slow_speed=slow)
+            if "creep_speed" in config:  # never above the slow speed chosen in the notebook
+                config["creep_speed"] = min(config["creep_speed"], slow)
             log_dir = self.root / "logs"
             log_dir.mkdir(exist_ok=True)
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")

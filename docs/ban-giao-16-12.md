@@ -29,7 +29,8 @@ Viết tối 15/12 cho người (hoặc phiên làm việc AI) tiếp tục ngà
 | Logic `gap_follow`, `summarize_run`, `bag_speed`, log luồng nền, các test | **chỉ giả lập** | 138 test passed |
 | Xe có coi thân nó là vật cản không | **chưa xác minh** | suy ra từ bag cũ, chưa thử ở chỗ trống |
 | Hướng trái/phải của LiDAR | **chưa xác minh hệ thống** | từng có lượt rẽ trái dù chặn trái, chưa giải thích |
-| Bề ngang xe, LiDAR đến mũi xe, độ lệch LiDAR, độ cao mặt quét | **chưa đo** (số trong config là giả định) | `car_half_width_m` 0,1; `car_front_m` 0,15 |
+| Bề ngang xe, độ lệch LiDAR, độ cao mặt quét | **chưa đo** (số trong config là giả định) | `car_half_width_m` 0,1 |
+| LiDAR đến mũi xe và đuôi xe | **đã đo 17/12 bằng LiDAR** (`tools/measure_clearance.py`), sai số cỡ ±0,03 m | `car_front_m` 0,13 (trung bình 0,103 và 0,157); `car_rear_m` 0,157 (một lần đo, đưa qua `--car-rear-m`) |
 | Phanh: xe trôi thêm bao xa sau lệnh dừng | **chưa đo** | bài đo ở bước 3 của mục 4 |
 
 ## 3. Quy tắc không được phá
@@ -143,7 +144,7 @@ Nấc đề nghị: 0,15, 0,20 (xong), 0,25, 0,30. Không vượt 0,30 khi chưa
 | Quyết định | khoảng 8 Hz (mỗi scan một quyết định) | đo trên xe |
 | Tốc độ thật | = lệnh ở 0,15 và 0,20 m/s (thước) | đo trên xe, mỗi mức một lượt |
 | Cấu hình gap (repo) | ga 0,15 / 0,12; dừng dưới 0,2 m; chậm dưới 0,9 m; chọn hướng trống cần ≥ 0,6 m; bẻ lái tối đa 0,6; hướng ±90°, bước 5° | giá trị khởi đầu, chưa tối ưu |
-| Số **giả định**, chưa đo | `car_front_m` 0,15; `car_half_width_m` 0,1; `safety_margin_m` 0,03; `lidar_yaw_deg` 180 (từ `/tf` của xe, đừng đổi thành 0) | chưa xác minh |
+| Số **giả định**, chưa đo | `car_half_width_m` 0,1; `safety_margin_m` 0,03; `lidar_yaw_deg` 180 (từ `/tf` của xe, đừng đổi thành 0) | chưa xác minh |
 | Đường trên sa bàn See & Sense | khoảng 70 cm rộng, đoạn thẳng dài khoảng 5 m | ước từ log và người chạy báo, chưa đo |
 | Sa bàn thi | Decide (6 ô, 2 hàng 3 cột); sa bàn đang test là See & Sense (4 ô) | từ hình trong thể lệ |
 
