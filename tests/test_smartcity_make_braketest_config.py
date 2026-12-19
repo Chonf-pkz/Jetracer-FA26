@@ -36,10 +36,16 @@ class BraketestConfigTests(unittest.TestCase):
                 for key in ("car_front_m", "car_half_width_m", "lidar_yaw_deg", "max_steer"):
                     self.assertEqual(config[key], base[key], key)
 
-    def test_speeds_above_030_are_refused(self):
+    def test_speeds_above_the_trial_limit_are_refused_but_030_to_080_are_made(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(make_braketest_config.main(["--out-dir", d, "--speeds", "0.35"]), 1)
+            self.assertEqual(make_braketest_config.main(["--out-dir", d, "--speeds", "0.9"]), 1)
             self.assertEqual(os.listdir(d), [])
+            self.assertEqual(make_braketest_config.main(["--out-dir", d, "--speeds", "0.5", "0.8"]), 0)
+            from runtime import smartcity_speed
+            for speed in (0.5, 0.8):
+                config = gap_follow.load_config(os.path.join(d, "smartcity_braketest_{:.2f}.json".format(speed)))
+                self.assertTrue(smartcity_speed.is_braking_test_config(config))
+            self.assertFalse(smartcity_speed.is_braking_test_config(gap_follow.load_config(CONFIG)))
 
     def test_a_flat_barrier_gives_forward_at_constant_speed_then_stop_with_no_steering(self):
         for speed in (0.15, 0.25, 0.30):

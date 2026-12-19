@@ -192,6 +192,63 @@ Lượt B là "test số 3" bạn báo xe tự dừng và đâm. Diễn biến t
 
 **Việc đã làm:** lùi nhanh hơn (0,15 m/s, chờ 1,0 s, đứng 0,3 s), giữ phía rẽ và giới hạn tốc độ đổi lệnh lái. Xem mục "Giảm giật lái khi né" trong [bat-dau.md](bat-dau.md). Chưa thử trên xe.
 
+## 19/12/2026: đo bán kính quay và chiều lái khi lùi (`turn_test.py`, `turn_analysis.py`)
+
+**Chạy:** sáu lượt `turn_test.py --drive` trong `~/Dekisugi/smartcity-f2`, log về `D:\JetRacer-bags\turntest`, phân tích bằng `python tools\turn_analysis.py D:\JetRacer-bags\turntest` trên laptop. Trước đó có hai lần chạy hỏng vì xe đặt cách tường song song bên hông khoảng 0,29 m (LiDAR thấy mặt phẳng ở +90° cách 0,29 m) nên vùng canh gác ±100° dừng xe ngay; đã dời xe ra rồi mới đo.
+
+**Đo trên xe (log + ICP của `turn_analysis.py`, mỗi giá trị một lượt):**
+
+| Lệnh tiến/lùi | angular | v thật (m/s) | w (rad/s) | R tâm LiDAR (m) | R trục sau (m) | Góc lái | Kết thúc |
+|---|---|---|---|---|---|---|---|
+| +0,15 | +0,20 | 0,129 | +0,172 | 0,750 | 0,738 | 11,9° | dừng sớm ở 4,5 s (obstacle_too_close) |
+| +0,15 | +0,40 | 0,134 | +0,303 | 0,443 | 0,422 | 20,2° | dừng sớm ở 3,4 s |
+| +0,15 | +0,60 | 0,132 | +0,297 | 0,444 | 0,423 | 20,1° | dừng sớm ở 3,6 s |
+| +0,15 | −0,60 | 0,133 | −0,296 | 0,447 | 0,427 | 20,0° | dừng sớm ở 3,3 s |
+| −0,15 | +0,40 | 0,130 | −0,306 | 0,424 | 0,402 | 21,1° | đủ 4 s (time_up) |
+| +0,15 | 0 | 0,127 | +0,003 | – | – | – | đủ 3 s (time_up) |
+
+**Rút ra từ số đo (cần đọc cùng chỗ chưa chắc):**
+- **Lái bão hòa ở khoảng 20°:** angular 0,4 và 0,6 cho cùng bán kính (R trục sau 0,42 m); angular 0,2 cho 11,9°. Bão hòa nằm giữa 0,2 và 0,4, chưa đo điểm giữa. Bán kính quay nhỏ nhất **0,42 m (trục sau), 0,44 m (tâm LiDAR)**, không phải 0,27 m như ước lượng ban đầu với góc 30°. Khớp con số 0,4 m mà mô phỏng đã dùng.
+- Trái và phải đối xứng (−0,6 cho R 0,447 so với +0,6 cho 0,444). Chạy thẳng: w = +0,003, không lệch.
+- **Khi lùi, góc bánh giữ nguyên** (`/jetracer` không đảo lái): cùng angular +0,4, tiến cho w = +0,303, lùi cho w = −0,306, bán kính 0,443 so với 0,424 m. Muốn đầu xe quay trái khi lùi phải gửi angular **âm**. `runtime/recovery.py` vẫn để `back_steer` = 0 với ghi chú "chưa kiểm chứng"; chưa sửa. Mới một cặp lượt.
+- Tốc độ thật theo ICP là 0,127 đến 0,134 m/s khi lệnh 0,15, thấp hơn kết quả thước ở 15/12 (0,151 m/s). Chưa giải thích được (lượt ngắn có đoạn tăng tốc?); bán kính là tỉ số v/w nên ít bị ảnh hưởng, nhưng chưa kiểm.
+
+**Chưa chắc:** bốn lượt tiến đều bị vùng canh gác cắt ngắn (3,3 đến 4,5 s trong 5 s), nên mỗi bán kính tính từ chưa tới 1 rad xoay. Ba kết quả 0,443/0,444/0,447 nhất quán nhưng mỗi giá trị chỉ một lượt. Góc lái = atan(L / R trục sau) dựa vào L = 0,155 m và vị trí LiDAR 0,135 m trước trục sau, hai số thước còn chưa khớp nhau (xem ghi chú trong `configs/vehicle_geometry.json`). Hai lần lỗi đầu và một lỗi ghi log đã sửa (`turn_test.py` đóng file log khi rospy còn gọi hàm nhận scan; giả lập, 18 test qua; chưa xác nhận bản sửa đã được chép lên xe trước sáu lượt trên, nhưng sáu lượt không in lỗi đó).
+
+**Ước lượng quay đầu trên đường 0,58 m (giả lập, chưa kiểm trên xe, bằng script tạm ngoài repo, chưa có test):** mô hình xe đạp động học với R trục sau 0,42 m, thân rộng 0,18 m, dài 0,25 m hoặc 0,295 m (vì số đo thước chưa khớp). Quay **một nhịp** cần đường rộng khoảng 1,1 m: không được trên đường 0,58 m. Quay **nhiều nhịp**: 3 nhịp (thân 0,25 m) hoặc 4 nhịp (thân 0,295 m) khi cho phép xe sát vách; chừa 3 cm mỗi bên thì cả hai đều 4 nhịp. Có tường cách mũi xe 0,20 m phía trước không đổi kết quả. Đây chưa tính sai số lái và trượt bánh, nên là cận dưới.
+
+**Đã làm tiếp (19/12, kiểm thử giả lập, chưa chạy trên xe):** tầng 2 viết thành mã trong `runtime/recovery.py`, bật bằng `decision_node.py --recover --kturn` (cách thử ở [bat-dau.md](bat-dau.md)). Mô phỏng dead end 0,58 m với các số đo trên: luật từng nhịp ngắn cần 6 đến 7 nhịp, khoảng 17 s, thân thật không chạm vách; con số 3 đến 4 nhịp ở trên là của bộ lập kế hoạch tối ưu, không phải của luật này. Tầng 3 (đi đường khác, nhớ ngõ cụt) **chưa làm**, giữ làm dự phòng vì biên chỉ khoảng 0,2 m mỗi bên.
+
+## 19/12/2026: thử quay đầu nhiều nhịp trên xe (`--recover --kturn`)
+
+**Chạy:** `decision_node.py --gap --recover --kturn --car-rear-m 0.157 --drive --duration 60 --countdown 10` trong `~/Dekisugi/smartcity-f2`, log `decision_20261219T100952Z.jsonl` (nằm trên xe, **laptop chưa đọc**). Lần chạy đầu bị từ chối trước khi gửi lệnh (`no_scan_before_start`, chưa bật ROS); lần hai chạy.
+
+**Người chạy báo:** lùi tốt, xe tìm được đường đi mới. Kích thước ngõ cụt và cách dựng **chưa được ghi**.
+
+**Đo trên xe, thứ tự trạng thái in ra từ log:** `forward` → `slow` → `avoid_left` → `stop obstacle_too_close` (trống trước 0,197 m) → lùi thẳng (`recovery_backup`, `recovery_done`) → tiến lại, kẹt lần hai (trống trước 0,19 m) → **ba nhịp quay đầu**: `reverse`, `kturn_forward`, `reverse`, mỗi nhịp kết thúc bằng `recovery_kturn_stroke_end` → `recovery_kturn_done` → `forward clear` (trống giữa 1,70 m) rồi chạy tiếp, né trái nhiều lần, hết 60 s.
+
+**So với mô phỏng:** mô phỏng dead end 0,58 m cần 6 đến 7 nhịp; xe thật xong sau **3 nhịp**. Hai cảnh có thể khác nhau (ngõ cụt thật rộng hơn, hoặc không kín như mô hình), nên chưa kết luận mô hình quá bi quan.
+
+**Chưa biết:** có chạm vật nào không (chỉ có lời người chạy), `kturn_turn` là trái hay phải, quãng trôi sau lệnh dừng, thời gian cả đợt. Một lượt, một cảnh.
+
+## 19/12/2026 (chiều): so sánh các cách thoát kẹt, kiểm thử giả lập
+
+**Vì sao làm:** người chạy báo xe tự lái, khi giữa đường bị chặn và hai bên vật cản còn khe hở xe không lọt, cố chui vào rồi không qua được, thay vì lùi và đi hướng khác. Mô phỏng (xe đạp động học với các số đo 19/12, `GapFollower` thật, va chạm thân xe với vách) **không tái hiện được cảnh đó**: khe hẹp 0,27 đến 0,34 m xe không chạm gì và qua được sau 1 đến 2 lần lùi. Nên chưa biết nguyên nhân thật trên xe (nghi: khe lọt theo hình học thẳng nhưng xe Ackermann bán kính 0,42 m không bẻ kịp).
+
+**Một lỗi thật tìm thấy:** bộ đếm thử bị xóa khi xe tiến 3 s, nên ở ngõ cụt xe lùi thẳng, tiến chậm lại vào vách, lùi thẳng... mãi mãi (mô phỏng: 11 lần lùi trong 100 s, chưa bao giờ quay đầu hay báo hết lượt). Khớp log thật "lùi ba lần quay lại cùng chỗ". Đã sửa: phải tiến thêm ít nhất 0,6 m (ước lượng) mới xóa bộ đếm.
+
+**Thời gian thoát (giây, mô phỏng, `kturn_after` và `ban_s` như bảng; "l" = số lần lùi hoặc quay đầu):**
+
+| Cảnh | A: lùi thẳng | B: lùi + cấm hướng | C: quay đầu (không cấm) | D: quay đầu từ lần 2 + cấm | E: lùi 2 lần, rồi quay đầu (+ cấm) |
+|---|---|---|---|---|---|
+| Chặn giữa, khe trái 0,27 m, khe phải rộng (4 vị trí xuất phát) | 50, 35, 31, 37 | 45, 39, 35, 37 | 50, 35, 31, 55 | 45, 39, 35, 55 | 45, 39, 35, **37** |
+| Chặn giữa, khe phải chỉ 0,70 m (3 vị trí) | 42, 32, 44 | 42, 32, 44 | 42, 32, 38 | 42, 32, 41 | 42, 32, 44 |
+| Ngõ cụt 0,58 m, tường cuối cách mũi 0,2 m | **không thoát** (bỏ cuộc sau 3 lần) | **không thoát** | 40 | 33 | **33** |
+
+**Đọc bảng:** khi còn đường khác, lùi rồi tránh hướng cũ (B) nhanh bằng hoặc hơn quay đầu sớm (C, D: ở một vị trí chậm hơn 18 s); chênh lệch giữa các cách khác thường trong vài giây, trong mô phỏng một lượt mỗi ô. Ở ngõ cụt B không thể thoát vì không còn hướng nào. Cách E (`--kturn`) gộp cả hai nên được nối vào cờ. Đây là **mô phỏng**; thời gian thật trên xe chưa đo, và khuyến nghị E có thể đổi sau khi thử.
+
+**Chưa thử trên xe:** lệnh cấm hướng, bộ đếm mới, `kturn_after` 2 (bản đã thử trên xe dùng 1).
+
 ## Việc cải thiện, theo thứ tự nên làm
 
 | # | Việc | Vì sao | Trạng thái |

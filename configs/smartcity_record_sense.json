@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "description": "Bai 2 SENSE LiDAR-only run: scan, live map, decision and vehicle command; no camera topic.",
+  "topics": [
+    "/scan",
+    "/tf",
+    "/map",
+    "/odom",
+    "/odom_raw",
+    "/cmd_vel",
+    "/smartcity/decision"
+  ],
+  "allow_idle": ["/cmd_vel", "/smartcity/decision"]
+}

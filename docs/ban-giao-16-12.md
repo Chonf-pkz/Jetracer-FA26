@@ -51,27 +51,27 @@ Viết tối 15/12 cho người (hoặc phiên làm việc AI) tiếp tục ngà
 2. Kiểm tra xe đã có code mới (trên xe):
 
 ```bash
-ls ~/smartcity-f1/runtime/gap_follow.py ~/smartcity-f1/runtime/decision_log.py ~/smartcity-f1/summarize_run.py ~/smartcity-f1/smartcity_gap.json
+ls ~/Dekisugi/smartcity-f1/runtime/gap_follow.py ~/Dekisugi/smartcity-f1/runtime/decision_log.py ~/Dekisugi/smartcity-f1/summarize_run.py ~/Dekisugi/smartcity-f1/smartcity_gap.json
 ```
 
 Báo `No such file` thì chép bằng các lệnh `scp` ở mục "Tab 1: laptop" của bat-dau.md (PowerShell trên laptop).
 
-3. **Xem tốc độ đang đặt trên xe.** Cuối ngày 15/12 file `~/smartcity-f1/smartcity_gap.json` trên xe có thể đã bị sửa bằng `sed` (0,20 hoặc 0,16). Bản trong repo là 0,15 / 0,12.
+3. **Xem tốc độ đang đặt trên xe.** Cuối ngày 15/12 file `~/Dekisugi/smartcity-f1/smartcity_gap.json` trên xe có thể đã bị sửa bằng `sed` (0,20 hoặc 0,16). Bản trong repo là 0,15 / 0,12.
 
 ```bash
-grep speed ~/smartcity-f1/smartcity_gap.json
+grep speed ~/Dekisugi/smartcity-f1/smartcity_gap.json
 ```
 
 Muốn về chuẩn 0,15 / 0,12 trước khi làm gì khác:
 
 ```bash
-cd ~/smartcity-f1 && sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.15/; s/"slow_speed": [0-9.]*/"slow_speed": 0.12/' smartcity_gap.json && grep speed smartcity_gap.json
+cd ~/Dekisugi/smartcity-f1 && sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.15/; s/"slow_speed": [0-9.]*/"slow_speed": 0.12/' smartcity_gap.json && grep speed smartcity_gap.json
 ```
 
 **Mọi tab mới trên xe** phải bắt đầu bằng dòng này (các lệnh chạy bên dưới đã có sẵn dòng này ở đầu):
 
 ```bash
-source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/Dekisugi/smartcity-f1
 ```
 
 ### Bước 1. Đo xe bằng thước (5 phút, không cần chạy xe)
@@ -83,7 +83,7 @@ Ghi vào nhật ký: (a) **từ tâm LiDAR đến mũi xe** (điểm xa nhất p
 Đặt xe ở chỗ **hoàn toàn trống**: không có gì trong 1,5 m phía trước và 1 m hai bên, không chạm xe. Chạy không lái:
 
 ```bash
-source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --duration 8 && python show_decisions.py --every 1000
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/Dekisugi/smartcity-f1 && python decision_node.py --gap --duration 8 && python show_decisions.py --every 1000
 ```
 
 Dòng "trong theo huong" phải gần như mọi hướng 2,00. Hướng nào thấp dù xung quanh trống là xe thấy thân mình: cần loại điểm thân xe ra khỏi vật cản (sửa `scan_points` trong `runtime/obstacle_avoidance.py`, dùng số đo ở bước 1). Dán kết quả vào nhật ký.
@@ -93,11 +93,11 @@ Dòng "trong theo huong" phải gần như mọi hướng 2,00. Hướng nào th
 Chi tiết và công thức ở mục "Đo phanh và khoảng từ LiDAR đến mũi xe" trong nhật ký. Tóm tắt: tấm chắn phẳng rộng khoảng 80 cm, cao hơn mặt quét, đặt **vuông góc, chắn kín ngang đường** (không chừa khe, nếu không xe sẽ né thay vì dừng), cách mũi xe khoảng 2 m. Đặt `cruise_speed` và `slow_speed` cùng 0,20:
 
 ```bash
-cd ~/smartcity-f1 && sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.20/; s/"slow_speed": [0-9.]*/"slow_speed": 0.20/' smartcity_gap.json && grep speed smartcity_gap.json
+cd ~/Dekisugi/smartcity-f1 && sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.20/; s/"slow_speed": [0-9.]*/"slow_speed": 0.20/' smartcity_gap.json && grep speed smartcity_gap.json
 ```
 
 ```bash
-source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --drive --duration 12 ; python show_decisions.py --every 1
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/Dekisugi/smartcity-f1 && python decision_node.py --gap --drive --duration 12 ; python show_decisions.py --every 1
 ```
 
 Khi xe đứng yên đo bằng thước (a) mũi xe đến tấm chắn và (b) tâm LiDAR đến tấm chắn. Khi đó LiDAR đến mũi xe = (b) − (a). Quãng trôi sau lệnh dừng = (`free` ở bản ghi `stop` đầu tiên + 0,15) − (b). Ghi cả hai vào nhật ký. Xong đặt `slow_speed` về 0,16 (hoặc 0,12 nếu quay về chuẩn).
@@ -109,13 +109,13 @@ Chỉ làm khi Bước 3 xong. Mỗi nấc:
 1. Đặt tốc độ mới, ví dụ nấc 0,25 m/s với chạy chậm 0,20:
 
 ```bash
-cd ~/smartcity-f1 && sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.25/; s/"slow_speed": [0-9.]*/"slow_speed": 0.20/' smartcity_gap.json && grep speed smartcity_gap.json
+cd ~/Dekisugi/smartcity-f1 && sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.25/; s/"slow_speed": [0-9.]*/"slow_speed": 0.20/' smartcity_gap.json && grep speed smartcity_gap.json
 ```
 
 2. **Kiểm tra bằng thước, chạy thẳng** trên đoạn thoáng khoảng 5 m của sa bàn (lối bên chặn, phía trước thoáng ít nhất quãng cần đo cộng 1 m), mũi xe sát vạch đầu, để xe tự dừng sau 12 s, rồi đo quãng mũi xe đi. Mong đợi: tốc độ × 12 s (nấc 0,25 là 3,0 m). Thước thấp hơn nhiều nghĩa là động cơ không theo kịp lệnh, **dừng lại báo người dùng**.
 
 ```bash
-source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/smartcity-f1 && python decision_node.py --gap --drive --duration 12 ; python summarize_run.py
+source /opt/ros/melodic/setup.bash && source ~/catkin_ws/devel/setup.bash && export ROS_MASTER_URI=http://localhost:11311 ROS_HOSTNAME=localhost && cd ~/Dekisugi/smartcity-f1 && python decision_node.py --gap --drive --duration 12 ; python summarize_run.py
 ```
 
 3. **Chạy 60 s trên sa bàn có vật cản** và xem `summarize_run.py`. Chỉ sang nấc tiếp khi nấc hiện tại: **không dừng nào, không đâm, ngưng giữa hai quyết định dưới 0,3 s, đổi trạng thái mỗi phút không tăng so với nấc trước.**
@@ -152,7 +152,7 @@ Nấc đề nghị: 0,15, 0,20 (xong), 0,25, 0,30. Không vượt 0,30 khi chưa
 
 | Cần gì | Chạy ở đâu | Lệnh |
 |---|---|---|
-| Tóm tắt một lượt (thời gian, dừng, đổi trạng thái, ngưng, tốc độ theo lệnh) | xe | `cd ~/smartcity-f1 && python summarize_run.py` (nhiều log thì có bảng so sánh) |
+| Tóm tắt một lượt (thời gian, dừng, đổi trạng thái, ngưng, tốc độ theo lệnh) | xe | `cd ~/Dekisugi/smartcity-f1 && python summarize_run.py` (nhiều log thì có bảng so sánh) |
 | Xem xe quyết định gì từng lúc, kèm khoảng trống theo hướng | xe | `python show_decisions.py --every 1` |
 | Kiểm bag ghi đủ chưa | xe | `python check_bag.py <bag> --topic /scan --topic /csi_cam_0/image_raw --topic /smartcity/decision --topic /cmd_vel` |
 | Đối chiếu quyết định với bag | laptop | `.venv\Scripts\python.exe tools\check_decisions.py <bag> --log-dir D:\JetRacer-bags` |
@@ -167,14 +167,14 @@ Không commit nếu người dùng chưa nói. Đã sửa: `CLAUDE.md`, `docs/ba
 
 Mới: `docs/smartcity-nhat-ky-chay.md`, `docs/ban-giao-16-12.md` (file này), `tools/summarize_run.py`, `tools/bag_speed.py`, `configs/smartcity_record_jetracer5_speed.json`, `tests/test_smartcity_summarize_run.py`, `tests/test_smartcity_bag_speed.py`.
 
-Bag và log thật nằm ở `D:\JetRacer-bags\` (laptop, ngoài repo) và `~/smartcity-f1/runs/`, `~/smartcity-f1/logs/` trên xe. **BTC có thể khôi phục xe bất cứ lúc nào**, nên kéo bag và log mới về laptop sau mỗi buổi:
+Bag và log thật nằm ở `D:\JetRacer-bags\` (laptop, ngoài repo) và `~/Dekisugi/smartcity-f1/runs/`, `~/Dekisugi/smartcity-f1/logs/` trên xe. **BTC có thể khôi phục xe bất cứ lúc nào**, nên kéo bag và log mới về laptop sau mỗi buổi:
 
 ```powershell
-scp "jetson@jetracer-5:~/smartcity-f1/runs/*" D:\JetRacer-bags\
+scp "jetson@jetracer-5:~/Dekisugi/smartcity-f1/runs/*" D:\JetRacer-bags\
 ```
 
 ```powershell
-scp "jetson@jetracer-5:~/smartcity-f1/logs/*" D:\JetRacer-bags\
+scp "jetson@jetracer-5:~/Dekisugi/smartcity-f1/logs/*" D:\JetRacer-bags\
 ```
 
 ## 8. Khi gặp sự cố

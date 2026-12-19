@@ -7,8 +7,10 @@ import unittest
 from tools import braking_table
 
 
-def write_log(directory, name, speed, free, front=0.15, rolled=0.30, steering=0.0, rest_scans=10, accelerating=False):
-    """Ten forward decisions at `speed`, a stop with `free` clearance, then the car standing `rolled` m closer."""
+def write_log(directory, name, speed, free, front=0.15, rolled=0.30, steering=0.0, rest_scans=10, accelerating=False,
+              speeding_up=False, approach=40):
+    """`approach` forward decisions at `speed` (the car really moves at 0.88 of it), a stop with `free` clearance, then
+    the car standing `rolled` m closer."""
     path = os.path.join(directory, name)
     rows, wall = [], 0.0
 
@@ -18,8 +20,11 @@ def write_log(directory, name, speed, free, front=0.15, rolled=0.30, steering=0.
                                                   "reason": reason, "free_m": {"center": free_center}}})
         wall += 0.125
 
-    for i in range(10):
-        add("forward", speed * (0.5 + 0.05 * i) if accelerating else speed, free + 0.5 - i * 0.05, angular=steering)
+    step = speed * 0.88 * 0.125
+    clearance = [free + sum(step * ((0.4 + 1.2 * j / approach) if speeding_up else 1.0) for j in range(i, approach))
+                 for i in range(approach)]
+    for i in range(approach):
+        add("forward", speed * (0.5 + 0.05 * i) if accelerating else speed, clearance[i], angular=steering)
     add("stop", 0.0, free, reason="obstacle_too_close")
     for _ in range(rest_scans):
         add("stop", 0.0, free - rolled, reason="obstacle_too_close")
@@ -54,6 +59,41 @@ class BrakingTableTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(ValueError, "stood still"):
                 braking_table.measure(write_log(d, "a.jsonl", 0.20, 0.60, rest_scans=3))
+
+    def test_moving_the_car_after_it_stood_still_does_not_matter(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = write_log(d, "a.jsonl", 0.20, 0.60, rolled=0.03)
+            with open(path, "a") as stream:  # someone lifts the car away before the node has ended
+                for free in (0.17, 2.0):
+                    stream.write(json.dumps({"wall_s": 99, "decision": {"state": "forward", "linear": 0.2, "angular": 0.0,
+                                                                         "driving": True, "free_m": {"center": free}}}) + "\n")
+            row = braking_table.measure(path)
+            self.assertAlmostEqual(row["stopping_distance_m"], 0.03)
+
+    def test_the_real_speed_comes_from_how_fast_the_clearance_falls(self):
+        with tempfile.TemporaryDirectory() as d:
+            row = braking_table.measure(write_log(d, "a.jsonl", 0.30, 0.60))
+            self.assertAlmostEqual(row["speed_real_mps"], 0.264, delta=0.005)
+            row = braking_table.measure(write_log(d, "b.jsonl", 0.15, 0.60))
+            self.assertAlmostEqual(row["speed_real_mps"], 0.132, delta=0.005)
+
+    def test_a_run_up_that_is_too_short_or_still_speeding_up_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, "too short a run-up"):
+                braking_table.measure(write_log(d, "a.jsonl", 0.30, 0.60, approach=6))
+            with self.assertRaisesRegex(ValueError, "speeding up"):
+                braking_table.measure(write_log(d, "b.jsonl", 0.30, 0.60, speeding_up=True))
+
+    def test_a_bump_in_the_clearance_during_the_approach_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = write_log(d, "a.jsonl", 0.50, 0.60)
+            rows = [json.loads(line) for line in open(path)]
+            for row in rows[20:24]:
+                row["decision"]["free_m"]["center"] += 0.18
+            with open(path, "w") as stream:
+                stream.write("\n".join(json.dumps(row) for row in rows) + "\n")
+            with self.assertRaisesRegex(ValueError, "clearance rose"):
+                braking_table.measure(path)
 
     def test_a_car_that_was_steering_or_still_accelerating_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

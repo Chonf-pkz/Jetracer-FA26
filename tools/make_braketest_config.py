@@ -6,8 +6,10 @@ the usual avoidance must not get in the way, so each file, taken from configs/sm
   * go_distance_m = slow_distance_m = 0.8 and stop_distance_m = 0.6, so the car stops while still 0.6 to 0.8 m away;
   * max_heading_deg = 5, so there is no side heading to turn to: at the barrier the only choice is stop;
   * steer_rate and side_hold_scans off.
-Run it with decision_node.py --gap --config <file> --drive (no --adaptive-speed, no --recover), then read the logs
-with tools/braking_table.py. Test run only: these files are never used for the exam.
+Run it with decision_node.py --gap --braking-test --config <file> --drive --duration N (no --adaptive-speed, no
+--recover), then read the logs with tools/braking_table.py. Speeds up to 0.80 m/s are allowed here, but above 0.30
+m/s only with --braking-test, which refuses any config that is not one of these. Test run only: these files are
+never used for the exam.
 
   python tools/make_braketest_config.py --out-dir configs
 """
@@ -20,6 +22,8 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+from runtime.smartcity_speed import MAX_TRIAL_SPEED_MPS  # noqa: E402
 DEFAULT_SOURCE = os.path.join(HERE, "..", "configs", "smartcity_gap.json")
 SPEEDS = (0.15, 0.20, 0.25, 0.30)
 STOP_M, GO_M = 0.6, 0.8
@@ -45,8 +49,8 @@ def main(argv=None):
     with io.open(args.source, encoding="utf-8") as stream:
         config = json.load(stream)
     for speed in args.speeds:
-        if not 0.0 < speed <= 0.30:
-            print("Refused: the braking test goes up to 0.30 m/s only", file=sys.stderr)
+        if not 0.0 < speed <= MAX_TRIAL_SPEED_MPS:
+            print("Refused: the braking test goes up to {:.2f} m/s only".format(MAX_TRIAL_SPEED_MPS), file=sys.stderr)
             return 1
     if not os.path.isdir(args.out_dir):
         os.makedirs(args.out_dir)

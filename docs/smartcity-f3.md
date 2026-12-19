@@ -31,14 +31,14 @@ CSV cần `bag_s,map_x_m,map_y_m,map_yaw_deg` và phải khớp cùng lượt, c
 1. Nếu F2 đã có trên xe, chép hai file bảng F2 và mẫu trang F3 từ thư mục gốc repo trên PC. Nếu cài mới, làm theo [cách cài F2](smartcity-f2.md) trước.
 
    ```powershell
-   scp tools/f2_dashboard.py tools/f2_map.html tools/f3_scenario.html jetson@100.88.31.21:~/smartcity-f2/
+   scp tools/f2_dashboard.py tools/f2_map.html tools/f3_scenario.html jetson@jetracer-5:~/Dekisugi/smartcity-f2/
    ```
 
 2. Trong notebook F2, khởi động ROS rồi bấm **Mở bảng F2**. Nếu dùng phiên được mở từ bản cũ, bấm **Dừng phiên** trước khi khởi động lại.
 3. Mở chuyển tiếp cổng SSH trên PC và giữ cửa sổ đó chạy trong lúc xem.
 
    ```powershell
-   ssh -N -o ExitOnForwardFailure=yes -L 8765:127.0.0.1:8765 jetson@100.88.31.21
+   ssh -N -o ExitOnForwardFailure=yes -L 8765:127.0.0.1:8765 jetson@jetracer-5
    ```
 
 4. Mở [F3 trực tiếp](http://127.0.0.1:8765/f3), hoặc vào bảng F2 và bấm **Xem xe trực tiếp trong F3**. Dấu chấm và mũi tên biểu diễn vị trí và hướng xe trong frame `map` của phiên SLAM hiện tại. Chế độ này chỉ đọc, mở được khi xe đứng yên.

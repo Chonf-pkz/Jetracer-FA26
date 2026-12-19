@@ -37,6 +37,10 @@ import json
 import os
 import sys
 
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+from runtime.smartcity_speed import is_braking_test_config  # noqa: E402
+
 MIN_RUNS_PER_LEVEL = 5
 SPEED_STEP_MPS = 0.025  # commanded speeds closer than this belong to one level
 
@@ -66,6 +70,41 @@ def first_stop(records):
     return None
 
 
+APPROACH_LOW_M, APPROACH_HIGH_M = 0.9, 1.9   # the clearance window used to estimate the real speed
+MIN_APPROACH_POINTS = 8
+MAX_CLEARANCE_RISE_M = 0.05   # between two scans; more than this is a turn or a barrier that is not square
+ACCELERATING_RATIO = 1.10   # the second half of the approach faster than the first by this much: still speeding up
+
+
+def approach_speed(records, stop_index):
+    """Real speed of the car in m/s from how fast the clearance to the barrier fell while driving at constant
+    command, and whether it was still speeding up. Needs no odometry: the barrier does not move."""
+    points = []
+    for record in records[:stop_index]:
+        decision = record["decision"]
+        free = (decision.get("free_m") or {}).get("center")
+        if decision.get("state") in ("forward", "slow") and free is not None and APPROACH_LOW_M <= free <= APPROACH_HIGH_M:
+            points.append((record["wall_s"], free))
+    if len(points) < MIN_APPROACH_POINTS:
+        raise ValueError("too short a run-up before the barrier ({} scans between {:.1f} and {:.1f} m): start the car "
+                         "further from it".format(len(points), APPROACH_LOW_M, APPROACH_HIGH_M))
+
+    rise = max(b[1] - a[1] for a, b in zip(points, points[1:]))
+    if rise > MAX_CLEARANCE_RISE_M:
+        raise ValueError("the clearance rose by {:.2f} m during the approach: the car turned or the barrier is not "
+                         "square, so the real speed cannot be trusted".format(rise))
+
+    def slope(part):
+        mean_t = sum(p[0] for p in part) / float(len(part))
+        mean_f = sum(p[1] for p in part) / float(len(part))
+        spread = sum((p[0] - mean_t) ** 2 for p in part)
+        return -sum((p[0] - mean_t) * (p[1] - mean_f) for p in part) / spread if spread else 0.0
+
+    half = len(points) // 2
+    first, second = slope(points[:half]), slope(points[half:])
+    return slope(points), first > 0 and second > ACCELERATING_RATIO * first
+
+
 REST_SCANS = 8          # the car counts as standing still when the last 8 decisions are all stop with 0 speed
 REST_SPREAD_M = 0.02    # and the clearance ahead varies by no more than this
 STEADY_SCANS = 6        # speed must be steady over the 6 decisions before the stop
@@ -74,21 +113,26 @@ STRAIGHT_SCANS = 8      # no steering over the 8 decisions before the stop (one 
 STRAIGHT_ANGULAR = 0.1
 
 
-def rest_free(records):
-    tail = [r["decision"] for r in records[-REST_SCANS:]]
-    frees = [(d.get("free_m") or {}).get("center") for d in tail]
-    if (len(tail) < REST_SCANS or any(d.get("state") != "stop" or d.get("linear", 0.0) != 0.0 for d in tail)
-            or any(f is None for f in frees)):
-        raise ValueError("the log ends before the car stood still; run the node for longer")
-    if max(frees) - min(frees) > REST_SPREAD_M:
-        raise ValueError("clearance still changing at the end of the log ({:.3f} to {:.3f} m)".format(
-            min(frees), max(frees)))
-    return sorted(frees)[len(frees) // 2]
+def rest_free(records, stop_index):
+    """Clearance once the car stands still: the first window of REST_SCANS stop decisions after the stop command
+    whose clearance varies by at most REST_SPREAD_M. Later decisions are not used, so moving the car or the barrier
+    at the end of the run does not matter."""
+    for start in range(stop_index, len(records) - REST_SCANS + 1):
+        window = [r["decision"] for r in records[start:start + REST_SCANS]]
+        if any(d.get("state") != "stop" or d.get("linear", 0.0) != 0.0 for d in window):
+            continue
+        frees = [(d.get("free_m") or {}).get("center") for d in window]
+        if any(f is None for f in frees) or max(frees) - min(frees) > REST_SPREAD_M:
+            continue
+        return sorted(frees)[len(frees) // 2]
+    raise ValueError("the car never stood still for {} scans after the stop; run the node for longer".format(REST_SCANS))
 
 
 def check_straight_and_steady(records, stop_index, speed):
     before = [r["decision"] for r in records[max(0, stop_index - STRAIGHT_SCANS):stop_index]]
-    if any(abs(d.get("angular", 0.0)) > STRAIGHT_ANGULAR or str(d.get("state", "")).startswith("avoid") for d in before):
+    # The test config only has headings of up to 5 degrees, so an "avoid" state is a small nudge, not a way round
+    # the barrier; what counts is how hard the car steers.
+    if any(abs(d.get("angular", 0.0)) > STRAIGHT_ANGULAR for d in before):
         raise ValueError("the car was steering just before the stop: it was going round the barrier. "
                          "Use a wider barrier or a wall")
     recent = [d.get("linear", 0.0) for d in before[-STEADY_SCANS:]]
@@ -103,13 +147,17 @@ def measure(path, b_m=None, car_front_override=None):
         raise ValueError("no stop after driving forward in {}".format(path))
     index, speed, free, reason = found
     check_straight_and_steady(records, index, speed)
+    real_speed, accelerating = approach_speed(records, index)
+    if accelerating:
+        raise ValueError("the car was still speeding up before the stop: start it further from the barrier")
     front = car_front_of(path, car_front_override)
     if b_m is None:
-        rest = rest_free(records)
+        rest = rest_free(records, index)
         distance, b_m, source = free - rest, rest + front, "log"
     else:
         distance, source = free + front - b_m, "ruler"
-    return {"log": os.path.basename(path), "speed_mps": round(speed, 3), "free_center_m": round(free, 3),
+    return {"log": os.path.basename(path), "speed_mps": round(speed, 3), "speed_real_mps": round(real_speed, 3),
+            "free_center_m": round(free, 3),
             "car_front_m": front, "b_m": round(b_m, 3), "stopping_distance_m": round(distance, 3),
             "reason": reason, "b_from": source}
 
@@ -140,13 +188,8 @@ def build(rows, vehicle, margin_m, allow_few=False):
 def is_braking_test(meta):
     """The meta file drops the config's notes (provenance), so a test log is recognised by what the config of
     tools/make_braketest_config.py sets: constant speed, no side heading, stop 0.6 m, go and slow 0.8 m."""
-    config = meta.get("config", {})
-    try:
-        return (config["cruise_speed"] == config["slow_speed"] and config["max_heading_deg"] <= 5.0
-                and config["stop_distance_m"] == 0.6 and config["go_distance_m"] == config["slow_distance_m"] == 0.8
-                and not meta.get("adaptive_speed") and not meta.get("recover"))
-    except KeyError:
-        return False
+    return (is_braking_test_config(meta.get("config", {})) and not meta.get("adaptive_speed")
+            and not meta.get("recover"))
 
 
 def logs_of_the_test(directory):
@@ -197,11 +240,12 @@ def main(argv=None):
                 except (IOError, OSError, ValueError, KeyError, IndexError) as exc:
                     print("Refused: {} ({})".format(line, exc), file=sys.stderr)
                     return 1
-    print("{:28s} {:>8s} {:>8s} {:>8s} {:>8s} {:>10s}".format("log", "v lenh", "free", "front", "b", "quang dung"))
+    print("{:28s} {:>8s} {:>8s} {:>8s} {:>8s} {:>8s} {:>10s}".format(
+        "log", "v lenh", "v thuc", "free", "front", "b", "quang dung"))
     for row in rows:
-        print("{:28s} {:8.3f} {:8.3f} {:8.3f} {:8.3f} {:10.3f}  {} (b tu {})".format(
-            row["log"][:28], row["speed_mps"], row["free_center_m"], row["car_front_m"], row["b_m"],
-            row["stopping_distance_m"], row["reason"], "log" if row["b_from"] == "log" else "thuoc"))
+        print("{:28s} {:8.3f} {:8.3f} {:8.3f} {:8.3f} {:8.3f} {:10.3f}  {} (b tu {})".format(
+            row["log"][:28], row["speed_mps"], row["speed_real_mps"], row["free_center_m"], row["car_front_m"],
+            row["b_m"], row["stopping_distance_m"], row["reason"], "log" if row["b_from"] == "log" else "thuoc"))
     document, notes = build(rows, args.vehicle, args.margin, args.allow_few)
     for note in notes:
         print("Luu y: " + note)
