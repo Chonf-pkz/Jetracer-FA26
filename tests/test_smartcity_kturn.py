@@ -455,7 +455,7 @@ class FollowerInTheArenaTests(unittest.TestCase):
 
     def test_a_dead_end_is_left_with_the_turn_round_and_the_ban(self):
         took, car, rig, log = run_arena(dead_end_segments(), (0.0, ROAD / 2, 0.0), faces_out,
-                                        {"kturn_after": 2, "max_attempts": 4, "ban_s": 12}, seconds=100.0)
+                                        {"kturn_after": 1, "max_attempts": 4, "ban_s": 12}, seconds=100.0)
         self.assertIsNotNone(took, "did not get out: {}".format(log[-1]))
         self.assertLess(took, 70.0)
         self.assertEqual(car.contacts, 0)
@@ -463,7 +463,7 @@ class FollowerInTheArenaTests(unittest.TestCase):
     def test_a_narrow_gap_beside_a_block_with_a_wide_one_on_the_other_side_is_passed(self):
         segments = room() + [(1.2, 0.27, 1.2, 1.1), (1.2, 0.27, 1.4, 0.27), (1.4, 0.27, 1.4, 1.1), (1.2, 1.1, 1.4, 1.1)]
         for start_y in (0.30, 0.40, 0.55):
-            for params in ({"kturn_after": 2, "max_attempts": 4, "ban_s": 12}, {"ban_s": 12}):
+            for params in ({"kturn_after": 1, "max_attempts": 4, "ban_s": 12}, {"ban_s": 12}):
                 took, car, rig, log = run_arena(segments, (0.4, start_y, 0.0), lambda c: c.x >= 2.4, params, seconds=100.0)
                 self.assertIsNotNone(took, "did not pass from y={} with {}".format(start_y, params))
                 self.assertEqual(car.contacts, 0)
@@ -473,5 +473,37 @@ class FollowerInTheArenaTests(unittest.TestCase):
         self.assertIn("blocked_direction", [d["reason"] for d in log])
 
 
+def door_room(door_w, wall_x=1.0, length=2.2, height=1.0, door_y=0.5):
+    """A closed room whose right wall has a door of ``door_w`` into a short corridor."""
+    lo, hi = door_y - door_w / 2, door_y + door_w / 2
+    return [(wall_x - length, 0, wall_x, 0), (wall_x - length, height, wall_x, height), (wall_x - length, 0, wall_x - length, height),
+            (wall_x, 0, wall_x, lo), (wall_x, hi, wall_x, height),
+            (wall_x, lo, wall_x + 1.6, lo), (wall_x, hi, wall_x + 1.6, hi), (wall_x + 1.6, lo, wall_x + 1.6, hi)]
+
+
+class BanAfterTests(unittest.TestCase):
+    def test_ban_after_must_leave_a_try_to_ban_on(self):
+        with self.assertRaises(ValueError):
+            recovery.validate_params({"ban_s": 12, "ban_after": 4, "max_attempts": 4})
+
+    def test_a_narrow_door_faced_too_close_is_taken_after_backing_up_to_look(self):
+        """Banning the direction at the first stuck bans the door itself: the car backs out, sees it and may not go in."""
+        for door in (0.36, 0.45):
+            for start in ((0.75, 0.42, 0.0), (0.75, 0.55, 0.0), (0.70, 0.30, 0.2), (0.78, 0.62, -0.15)):
+                took, car, rig, log = run_arena(door_room(door), start, lambda c: c.x >= 1.9,
+                                                {"back_distance_m": 0.6, "kturn_after": 1, "max_attempts": 4,
+                                                 "ban_s": 12, "ban_after": 1}, seconds=80.0)
+                self.assertIsNotNone(took, "door {} from {}".format(door, start))
+                self.assertLess(took, 40.0)
+                self.assertEqual(car.contacts, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+    def test_banning_at_the_first_stuck_is_what_traps_the_car_at_the_door(self):
+        took, car, rig, log = run_arena(door_room(0.36), (0.75, 0.42, 0.0), lambda c: c.x >= 1.9,
+                                        {"back_distance_m": 0.6, "kturn_after": 1, "max_attempts": 4, "ban_s": 12},
+                                        seconds=80.0)
+        self.assertTrue(took is None or took > 40.0, "took {}".format(took))
+

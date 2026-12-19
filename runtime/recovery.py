@@ -78,10 +78,12 @@ DEFAULTS = {
     "kturn_clear_m": 0.6,    # the corridor ahead free this far = facing a way out, so the turn is done
     # ---- remembering where the car got stuck, so the follower does not pick the same way again ----
     "ban_s": 0,              # 0 = off. Seconds the direction the car was facing when it got stuck stays banned
+    "ban_after": 0,          # the direction is banned only when this many tries were already made: 0 = at the first stuck
+                             # (but then a narrow door the car faced too close to see is banned too: back up and look first)
     "ban_half_deg": 25.0,    # the banned sector is this many degrees either side of that direction
     "speed_factor": 0.87,    # real speed / commanded speed, MEASURED 19/12 (0.85 to 0.89); only used to estimate heading
 }
-ZERO_OK = ("back_steer", "kturn_after", "ban_s")
+ZERO_OK = ("back_steer", "kturn_after", "ban_s", "ban_after")
 
 
 def validate_params(params):
@@ -112,6 +114,8 @@ def validate_params(params):
         raise ValueError("kturn_min_stroke_m must not exceed kturn_stroke_m")
     if not 0 < merged["ban_half_deg"] <= 60:
         raise ValueError("ban_half_deg must be within (0, 60]")
+    if merged["ban_after"] < 0 or merged["ban_after"] >= merged["max_attempts"]:
+        raise ValueError("ban_after must be within 0 and max_attempts - 1")
     if merged["ban_s"] < 0 or merged["ban_s"] > 120:
         raise ValueError("ban_s must be within 0 and 120 s")
     if not 0.3 <= merged["speed_factor"] <= 1.2:
@@ -175,7 +179,7 @@ class BackUpRecovery(object):
         self._yaw = 0.0          # heading estimated from the commands (rad, + left), NOT measured: no odometry here
         self._command = (0.0, 0.0)
         self._command_at = None
-        self._bans = []          # (heading in the estimated frame, expires_at)
+        self._bans = []          # (heading in the estimated frame, expires_at, half width in degrees)
         self._forward_m = 0.0    # estimated distance driven forward since the last try began
 
     @property
@@ -243,7 +247,8 @@ class BackUpRecovery(object):
         if now - self._stuck_since < params["stuck_s"]:
             return self._tag(decision)
         self._stuck_since = None
-        self._ban_here(now)
+        if self.attempts >= params["ban_after"]:
+            self._ban_here(now)
         if self.attempts >= params["max_attempts"]:
             return self._tag(decision, "recovery_exhausted")
         if params["kturn_after"] and (self.attempts >= params["kturn_after"] or decision["reason"] == "blocked_direction"):
@@ -331,12 +336,11 @@ class BackUpRecovery(object):
         if not self.params["ban_s"]:
             return
         self._bans = [ban for ban in self._bans if ban[1] > now][-3:]
-        self._bans.append((self._yaw, now + self.params["ban_s"]))
+        self._bans.append((self._yaw, now + self.params["ban_s"], self.params["ban_half_deg"]))
 
     def _banned_now(self, now):
-        half = self.params["ban_half_deg"]
         out = []
-        for heading, expires in self._bans:
+        for heading, expires, half in self._bans:
             if expires > now:  # the banned direction as seen from the car's present heading, in -180..180 degrees
                 relative = math.degrees(heading - self._yaw)
                 out.append((((relative + 180.0) % 360.0) - 180.0, half))

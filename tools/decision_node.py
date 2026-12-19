@@ -165,17 +165,19 @@ def parse_args(argv):
                              "Needs --car-rear-m. Reverse is NOT verified on the car: raise the wheels first")
     parser.add_argument("--car-rear-m", type=float,
                         help="with --recover: ruler-measured distance from the LiDAR centre to the car's rear end, m")
-    parser.add_argument("--back-distance", type=float, default=0.35,
-                        help="with --recover: the furthest one back-up goes, m (default 0.35)")
+    parser.add_argument("--back-distance", type=float, default=0.6,
+                        help="with --recover: the furthest one back-up goes, m (default 0.6; never closer than the rear "
+                             "margin to what is behind). Backing further lets the LiDAR see a narrow door it faced too close to")
     parser.add_argument("--avoid-blocked", action="store_true",
-                        help="with --recover: after getting stuck, ban the direction the car was facing for 12 s, so the "
-                             "follower picks another way instead of the same gap again (free gap mode only). Does not "
-                             "turn the car round: in a dead end it still gives up after 3 tries")
+                        help="with --recover: the first time the car is stuck it only backs up (0.6 m) to look again; if "
+                             "it gets stuck again the direction it was facing is banned for 12 s, so the follower picks "
+                             "another way instead of the same gap (free gap mode only). Does not turn the car round: in "
+                             "a dead end it still gives up after 3 tries")
     parser.add_argument("--kturn", action="store_true",
-                        help="with --recover (includes --avoid-blocked): back up and avoid the failed direction twice, then "
-                             "turn round in several strokes (reverse and forward with opposite steering, the LiDAR ending "
-                             "each stroke), up to 4 tries in all. Dead ends. Needs room to swing about 0.6 m across; "
-                             "the car moves forward AND back: stay beside it")
+                        help="with --recover (includes --avoid-blocked): back up once to look; if it is stuck again, ban "
+                             "that direction and turn round in several strokes (reverse and forward with opposite "
+                             "steering, the LiDAR ending each stroke), up to 4 tries in all. Dead ends. Needs room to "
+                             "swing about 0.6 m across; the car moves forward AND back: stay beside it")
     parser.add_argument("--braking-test", action="store_true",
                         help="the braking test (F2 test 4): drive straight at a barrier at the constant speed of a config "
                              "from tools/make_braketest_config.py, up to 0.80 m/s, and stop by itself. Needs --gap "
@@ -369,9 +371,9 @@ def main(argv=None):
         if args.recover:  # outermost, so it sees the final decision of whatever drives
             recovery_options = {"back_distance_m": args.back_distance}
             if args.kturn:
-                recovery_options.update(kturn_after=2, max_attempts=4, ban_s=12)
+                recovery_options.update(kturn_after=1, max_attempts=4, ban_s=12, ban_after=1)
             elif args.avoid_blocked:
-                recovery_options.update(ban_s=12)
+                recovery_options.update(ban_s=12, ban_after=1)
             avoider = BackUpRecovery(avoider, args.car_rear_m, recovery_options)
             recovery_params = dict(avoider.params, car_rear_m=avoider.car_rear_m)
         if not os.path.isdir(args.log_dir):
@@ -450,6 +452,9 @@ def main(argv=None):
     decider = Decider(avoider, log, publisher.publish, rospy.get_time, drive)
     rospy.on_shutdown(decider.halt)  # runs while the publishers are still open
     rospy.Subscriber(args.scan_topic, LaserScan, decider.on_scan, queue_size=1)
+    if recovery_params:  # which recovery is really running (the code on the car can be older than the laptop's)
+        print("Recovery: back {back_distance_m} m, turn round from try {kturn_after} (0 = never), ban {ban_s} s after "
+              "try {ban_after}, {max_attempts} tries".format(**recovery_params))
     if args.drive:
         print("DRIVE mode: sending commands for {:.0f} s. Log: {}".format(args.duration, log_path))
     else:

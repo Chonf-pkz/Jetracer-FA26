@@ -383,7 +383,7 @@ Chỉ sau đó mới đặt xe xuống sàn, trống phía sau ít nhất 1 m, c
 |---|---|---|
 | (không thêm) | lùi thẳng 0,35 m rồi bộ lái quyết định lại, tối đa 3 lần | như cũ |
 | `--avoid-blocked` | như trên, nhưng khi kẹt thì **cấm hướng xe đang quay mặt vào trong 12 s** (±25°): bộ lái phải chọn hướng khác, kể cả khi LiDAR báo hướng đó thoáng | không quay đầu được: ở ngõ cụt vẫn bỏ cuộc sau 3 lần |
-| `--kturn` | như `--avoid-blocked`, nhưng lần thử thứ 3 (hoặc ngay khi bộ lái báo `blocked_direction`, tức mọi hướng còn lại đều bị cấm hoặc chặn) thì **quay đầu nhiều nhịp**; tối đa 4 lần thử | notebook: hộp **Lùi khi kẹt** nay thêm `--kturn` |
+| `--kturn` | như `--avoid-blocked`, nhưng **lần kẹt thứ hai** (và ngay khi bộ lái báo `blocked_direction`, tức mọi hướng còn lại đều bị cấm hoặc chặn) xe **quay đầu nhiều nhịp** thay vì lùi thẳng; tối đa 4 lần thử. Lần kẹt đầu chỉ **lùi thẳng 0,6 m để nhìn lại**, không cấm hướng nào (xem nhật ký 19/12 chiều muộn) | notebook: hộp **Lùi khi kẹt** nay thêm `--kturn` |
 
 Cách quay đầu nhiều nhịp:
 

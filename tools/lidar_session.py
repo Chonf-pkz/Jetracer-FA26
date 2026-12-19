@@ -68,6 +68,9 @@ class LidarSession:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         path = log_dir / "notebook_{}_{}.log".format(name, stamp)
         with path.open("xb") as output:
+            if name == "decision":  # which file and flags were really started (the car can hold several copies)
+                output.write("Launch: {}\n".format(" ".join(argv)).encode("utf-8"))
+                output.flush()
             process = subprocess.Popen(self._command(argv), cwd=str(self.root),
                                        stdin=subprocess.DEVNULL, stdout=output,
                                        stderr=subprocess.STDOUT, start_new_session=True,
@@ -115,11 +118,14 @@ class LidarSession:
         return url
 
     def _gap_config(self):
-        path = self.node.with_name("smartcity_gap.json")
-        if not path.is_file():
-            path = self.root / "configs" / "smartcity_gap.json"
-        with path.open(encoding="utf-8") as stream:
-            return json.load(stream)
+        # Next to the node (the car keeps it flat in smartcity-f2/), in the repo layout, or in the folder above tools/.
+        candidates = [self.node.with_name("smartcity_gap.json"), self.root / "smartcity_gap.json",
+                      self.root / "configs" / "smartcity_gap.json"]
+        for path in candidates:
+            if path.is_file():
+                with path.open(encoding="utf-8") as stream:
+                    return json.load(stream)
+        raise RuntimeError("Không thấy smartcity_gap.json. Đã tìm: {}".format(", ".join(str(p) for p in candidates)))
 
     def gap_speeds(self):
         config = self._gap_config()

@@ -219,3 +219,24 @@ def test_creep_speed_follows_the_notebook_slow_speed_down(session):
     values = json.loads(Path(session._start.call_args.args[1][-1]).read_text(encoding="utf-8"))
     assert values["creep_speed"] == 0.06
 
+
+def test_gap_config_is_found_next_to_the_node_in_the_root_or_in_configs(tmp_path, monkeypatch):
+    """The car keeps smartcity_gap.json flat in smartcity-f2/ while the notebook may run the node from tools/."""
+    from tools.lidar_session import LidarSession
+
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "decision_node.py").touch()
+    ws = tmp_path / "catkin_ws"
+    (ws / "devel").mkdir(parents=True)
+    (ws / "devel" / "setup.bash").touch()
+    session = LidarSession(tmp_path, ws)
+    with pytest.raises(RuntimeError, match="smartcity_gap.json"):
+        session.gap_speeds()
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "smartcity_gap.json").write_text(json.dumps({"cruise_speed": 0.1, "slow_speed": 0.05}))
+    assert session.gap_speeds() == (0.1, 0.05)
+    (tmp_path / "smartcity_gap.json").write_text(json.dumps({"cruise_speed": 0.2, "slow_speed": 0.1}))  # the car's own
+    assert session.gap_speeds() == (0.2, 0.1)
+    (tmp_path / "tools" / "smartcity_gap.json").write_text(json.dumps({"cruise_speed": 0.3, "slow_speed": 0.15}))
+    assert session.gap_speeds() == (0.3, 0.15)  # next to the node still wins
+

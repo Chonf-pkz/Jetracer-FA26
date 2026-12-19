@@ -247,7 +247,20 @@ Lượt B là "test số 3" bạn báo xe tự dừng và đâm. Diễn biến t
 
 **Đọc bảng:** khi còn đường khác, lùi rồi tránh hướng cũ (B) nhanh bằng hoặc hơn quay đầu sớm (C, D: ở một vị trí chậm hơn 18 s); chênh lệch giữa các cách khác thường trong vài giây, trong mô phỏng một lượt mỗi ô. Ở ngõ cụt B không thể thoát vì không còn hướng nào. Cách E (`--kturn`) gộp cả hai nên được nối vào cờ. Đây là **mô phỏng**; thời gian thật trên xe chưa đo, và khuyến nghị E có thể đổi sau khi thử.
 
-**Chưa thử trên xe:** lệnh cấm hướng, bộ đếm mới, `kturn_after` 2 (bản đã thử trên xe dùng 1).
+**Chưa thử trên xe:** lệnh cấm hướng và bộ đếm mới.
+
+### 19/12 chiều muộn: bản `kturn_after` 2 chạy trên xe chỉ lùi rồi tiến
+
+**Chạy (người chạy báo, chưa có log):** notebook, tốc độ tối đa 0,5, né/chậm 0,2, Ga thích ứng bật, hộp "Lùi khi kẹt" bật (bản `--kturn` với `kturn_after` 2, cấm hướng 12 s). Lượt trước đó quên tick hộp này nên xe dừng `obstacle_too_close` mà không lùi (lỗi thao tác, không phải lỗi mã). Báo cáo: "xe đã lùi, tuy nhiên không thoát được chỗ kẹt, ban đầu còn quay xe thoát được, giờ chỉ lùi rồi tiến, không biết tự tìm khoảng trống".
+
+**Chưa biết nguyên nhân thật**, vì chưa đọc log trên xe (không có `recovery_yaw_deg`/`recovery_banned_deg` trong tay). Mô phỏng ở 0,5/0,2 (xe đạp động học, một lượt mỗi ô, không phải số đo xe):
+
+- Ngõ cụt 0,58 m: `kturn_after` 1 và 2 đều thoát (30 s, không va chạm); lùi thẳng không thoát.
+- Cảnh chặn giữa với khe hẹp: bản `kturn_after` 2 + cấm ±25° có ca tệ (64 s và 66 s, 5 lần lùi). Chuỗi sự kiện cho thấy một lỗi thật: lệnh cấm chỉ chặn ±25° quanh hướng kẹt, nên xe quay sang hướng kế bên (vẫn là khe hẹp đó), kẹt lần nữa ở 37° rồi 67°, khe rộng bên phải không được chọn.
+- Đã thử hai sửa: cấm rộng dần (25°, 50°, 75°) và cấm cả nửa bên đã bẻ lái. Cấm cả nửa bên làm nhiều ca không tới đích (loại). Cấm rộng dần tốt ở 0,5 m/s nhưng xấu hơn ở 0,15 m/s và có một ca thất bại (8 lần lùi, không tới đích); loại.
+- **Chọn:** `kturn_after` 1 (quay đầu từ lần kẹt đầu) + cấm ±25°. Trong 7 vị trí xuất phát × 2 tốc độ không ca nào thất bại; tổng thời gian 513 s so với 536 s của `kturn_after` 2 + cấm rộng dần. Cũng là cấu hình đã chạy được trên xe sáng 19/12 (khi đó chưa có cấm hướng).
+
+**Chưa xác minh:** nguyên nhân thật trên xe; cấu hình mới trên xe; ước lượng hướng từ lệnh ở 0,5 m/s (hệ số `speed_factor` 0,87 đo ở 0,15 m/s).
 
 ## Việc cải thiện, theo thứ tự nên làm
 
@@ -283,3 +296,23 @@ sed -i 's/"cruise_speed": [0-9.]*/"cruise_speed": 0.20/; s/"slow_speed": [0-9.]*
 ```
 
 Mỗi nấc: chạy cùng một đoạn sa bàn, cùng cảnh, 60 s. Chỉ lên nấc tiếp khi nấc hiện tại **không có lần dừng nào, không đâm, và rung lái không tăng**. Số 0,2 và 0,16 chỉ là ví dụ để đi từng bước nhỏ, chưa có số nào đã chứng minh là an toàn. Chưa biết xe phanh cần bao xa ở tốc độ cao hơn: đo bằng bag (`/motor/lvel`) trước khi lên quá 0,25 m/s.
+
+### 19/12 chiều muộn, lượt 2: log của xe, và vì sao cấm hướng ngay lần kẹt đầu là sai
+
+**Đã xác minh trên xe (log `notebook_decision_20261219T110256223965Z.log`):** lượt 0,3/0,2 m/s, hộp "Lùi khi kẹt" bật. Ba lần `recovery_backup` (lùi thẳng), rồi `recovery_exhausted` (3 lần = mặc định của bản cũ), không có `recovery_kturn` hay `blocked_direction`. Tức xe chạy **bản cũ**: `--kturn` không tới được node (nhiều khả năng `lidar_session.py` trên xe chưa được chép; chưa xác nhận bằng meta). Lúc dừng: phải 0,268, giữa 0,199, trái 0,31 m. Sau mỗi lần lùi, xe còn 0,3 đến 0,5 m phía trước, tiến lại chỗ cũ, dừng ở 0,2 m.
+
+**Người chạy nhận xét (kèm ảnh bản đồ SLAM):** xe đứng sát một khe cửa trên vách phải, LiDAR đã quét thấy lối ra; xe cần lùi sâu hơn để thấy cả khung đường trống.
+
+**Mô phỏng (xe đạp động học, một lượt mỗi ô, không phải số đo xe; cảnh tự dựng: phòng kín, cửa hẹp ở vách phải, xe cách vách 0,25 đến 0,3 m, 4 vị trí xuất phát):**
+
+| Cửa rộng | lùi 0,35 | lùi 0,6 | lùi 0,8 | `--kturn` cũ (cấm ngay lần kẹt đầu) | lùi 0,6 + cấm từ lần kẹt thứ 2 |
+|---|---|---|---|---|---|
+| 0,36 m | 17, 10, 19, 18 | 13, 13, 20, 15 | 15, 15, 22, 16 | 58, 56, 65, 56 (hoặc 77) | 13, 13, 20, 15 |
+| 0,45 m | 5, 5, 18, 5 | 5, 5, 14, 5 | 5, 5, 15, 5 | 5, 5, 51, 5 | 5, 5, 14, 5 |
+| 0,30 m | gần như không thoát ở mọi chế độ (cửa gần bằng mức tối thiểu 0,26 m của bộ lái) | | | | |
+
+**Lỗi thật trong bản `--kturn` trước:** lệnh cấm đặt ngay lần kẹt đầu cấm đúng hướng xe đang quay mặt vào, mà ở cảnh cửa hẹp đó chính là cái cửa. Xe lùi ra, thấy cửa, nhưng không được đi vào. Sửa: tham số `ban_after` (1 = chỉ cấm khi đã thử ít nhất một lần), và mặc định lùi 0,6 m thay vì 0,35 m (vẫn dừng sớm hơn nếu phía sau không đủ chỗ: biên 0,10 m).
+
+**Cấu hình mới (`--kturn`):** lùi thẳng 0,6 m ở lần kẹt đầu, không cấm; lần thứ hai cấm hướng ±25° 12 s và quay đầu nhiều nhịp. Mô phỏng: khe hẹp (7 vị trí) 20 đến 37 s, không ca nào thất bại; ngõ cụt 37 s (cấm ngay lần đầu thì 30 s nhưng bẫy xe ở cảnh cửa). Cũng sửa một chỗ viết sai ở mục trên: `kturn_after` 1 nghĩa là lần kẹt đầu vẫn lùi thẳng, quay đầu từ lần thứ hai (bản chạy được trên xe sáng 19/12 cũng như vậy: backup rồi 3 nhịp quay).
+
+**Chưa xác minh:** cấu hình mới trên xe; kích thước cửa trong ảnh của người chạy (chưa đo); lùi 0,6 m ở xe thật (đo ở 0,15 m/s, biên 0,10 m phía sau dựa vào LiDAR đặt ngược).

@@ -290,7 +290,10 @@ class CentreAndPlanWiringTests(unittest.TestCase):
         self.assertEqual((recorded["plain"]["kturn_after"], recorded["plain"]["ban_s"]), (0, 0))
         self.assertEqual((recorded["avoid"]["kturn_after"], recorded["avoid"]["ban_s"]), (0, 12))
         self.assertEqual((recorded["kturn"]["kturn_after"], recorded["kturn"]["ban_s"],
-                          recorded["kturn"]["max_attempts"]), (2, 12, 4))
+                          recorded["kturn"]["max_attempts"]), (1, 12, 4))
+        self.assertEqual((recorded["kturn"]["ban_after"], recorded["avoid"]["ban_after"], recorded["plain"]["ban_after"]),
+                         (1, 1, 0))
+        self.assertEqual(recorded["plain"]["back_distance_m"], 0.6)
         self.assertEqual(recorded["kturn"]["kturn_radius_m"], 0.42)
 
     def test_auto_route_without_a_map_is_refused(self):
