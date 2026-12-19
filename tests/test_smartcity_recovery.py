@@ -146,8 +146,18 @@ class RecoveryTests(unittest.TestCase):
         rig.run(scan(behind=1.5), 4.0)
         self.assertGreaterEqual(rig.recovery.attempts, 1)
         rig.base.reason = None
-        rig.run(scan(behind=1.5), 4.0)
+        rig.run(scan(behind=1.5), 6.0)  # 0.15 m/s x 0.87 x 6 s = 0.78 m, past the 0.55 m that is real progress
         self.assertEqual(rig.recovery.attempts, 0)
+
+    def test_creeping_back_to_where_it_backed_from_is_not_progress(self):
+        # 19/12 simulation: back 0.35 m, then creep 5 to 6 s forward into the same wall reset the count every time,
+        # so the car backed straight forever and never reached the turn round nor "exhausted"
+        rig = Rig(params={"settle_s": 0.2})
+        rig.run(scan(behind=1.5), 4.0)
+        self.assertGreaterEqual(rig.recovery.attempts, 1)
+        rig.base.reason = None
+        rig.run(scan(behind=1.5), 3.5)  # 3.5 s of forward driving is longer than progress_s but only 0.46 m
+        self.assertGreaterEqual(rig.recovery.attempts, 1)
 
     def test_sensor_faults_and_finished_routes_never_trigger_a_reverse(self):
         for reason in ("scan_too_old", "too_few_valid_returns", "no_scan", "route_complete", "route_pose_unavailable"):

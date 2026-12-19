@@ -101,12 +101,20 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(self.sent[-1], (0.0, 0.0))
 
 
-def run_node(arguments, extra_modules=None, subscribe=None):
+def run_node(arguments, extra_modules=None, subscribe=None, scan_arrives=True):
         """Run main() against a fake ROS; return exit code, topics published and commands sent."""
         published, commands = [], []
         rospy = types.ModuleType("rospy")
         rospy.ROSInterruptException = type("ROSInterruptException", (Exception,), {})
+        rospy.ROSException = type("ROSException", (Exception,), {})
         rospy.init_node = lambda name: None
+
+        def wait_for_message(topic, kind, timeout=None):
+            if not scan_arrives:
+                raise rospy.ROSException("timeout exceeded while waiting for message on topic " + topic)
+            return object()
+
+        rospy.wait_for_message = wait_for_message
         rospy.Publisher = lambda topic, kind, queue_size: (published.append(topic) or types.SimpleNamespace(
             publish=lambda data: commands.append(data) if topic == "/cmd_vel" else None))
         rospy.on_shutdown = lambda hook: None
@@ -143,6 +151,44 @@ class NodeWiringTests(unittest.TestCase):
         self.assertEqual((code, published), (0, ["/smartcity/decision", "/cmd_vel"]))
         self.assertEqual((commands[-1].linear.x, commands[-1].angular.z), (0.0, 0.0))
         self.assertEqual(metas[0]["mode"], "drive")
+
+    def test_drive_mode_refuses_before_the_countdown_when_there_is_no_scan(self):
+        code, published, commands, metas = run_node(["--drive", "--duration", "10"], scan_arrives=False)
+        self.assertEqual((code, commands), (1, []))
+        code, published, commands, metas = run_node(["--duration", "10"], scan_arrives=False)
+        self.assertEqual(code, 0)  # shadow mode only watches: it does not need the check
+
+    def test_braking_test_runs_only_with_a_braking_test_config_and_only_alone(self):
+        import tempfile as _tempfile
+        from tools import make_braketest_config
+        with _tempfile.TemporaryDirectory() as folder:
+            make_braketest_config.main(["--out-dir", folder, "--speeds", "0.5"])
+            config = os.path.join(folder, "smartcity_braketest_0.50.json")
+            code, published, commands, metas = run_node(["--gap", "--braking-test", "--config", config, "--drive",
+                                                         "--duration", "20"])
+            self.assertEqual((code, metas[0]["braking_test"], metas[0]["config"]["cruise_speed"]), (0, True, 0.5))
+            self.assertFalse(metas[0]["adaptive_speed"])
+            for extra in (["--adaptive-speed"], ["--recover", "--car-rear-m", "0.157"], ["--center"]):
+                code, _, commands, metas = run_node(["--gap", "--braking-test", "--config", config, "--drive",
+                                                     "--duration", "20"] + extra)
+                self.assertEqual((code, commands, metas), (1, [], []), extra)
+            for arguments in (["--braking-test", "--config", config, "--drive", "--duration", "20"],     # no --gap
+                              ["--gap", "--braking-test", "--config", config, "--duration", "20"],      # not --drive
+                              ["--gap", "--braking-test", "--config", config, "--drive", "--duration", "31"]):
+                code, _, commands, metas = run_node(arguments)
+                self.assertEqual((code, commands, metas), (1, [], []), arguments)
+        gap = os.path.join(os.path.dirname(CONFIG), "smartcity_gap.json")  # an ordinary config is refused
+        code, _, commands, metas = run_node(["--gap", "--braking-test", "--config", gap, "--drive", "--duration", "20"])
+        self.assertEqual((code, commands, metas), (1, [], []))
+
+    def test_speeds_above_030_still_need_adaptive_speed_without_the_braking_test_flag(self):
+        import tempfile as _tempfile
+        from tools import make_braketest_config
+        with _tempfile.TemporaryDirectory() as folder:
+            make_braketest_config.main(["--out-dir", folder, "--speeds", "0.5"])
+            config = os.path.join(folder, "smartcity_braketest_0.50.json")
+            code, _, commands, metas = run_node(["--gap", "--config", config, "--drive", "--duration", "20"])
+            self.assertEqual((code, commands, metas), (1, [], []))
 
     def test_gap_mode_uses_its_own_config_and_logic(self):
         config = os.path.join(os.path.dirname(CONFIG), "smartcity_gap.json")
@@ -230,6 +276,22 @@ class CentreAndPlanWiringTests(unittest.TestCase):
         self.assertEqual(metas[0]["recovery_params"]["car_rear_m"], 0.22)
         self.assertEqual(metas[0]["recovery_params"]["back_distance_m"], 0.3)
         self.assertEqual(len(metas[0]["recovery_sha256"]), 64)
+
+    def test_kturn_and_avoid_blocked_go_only_with_recovery_and_are_recorded(self):
+        for flag in ("--kturn", "--avoid-blocked"):
+            code, published, commands, metas = run_node(["--gap", "--config", self.GAP, flag])
+            self.assertEqual((code, metas), (1, []), flag)
+        base = ["--gap", "--config", self.GAP, "--recover", "--car-rear-m", "0.157"]
+        recorded = {}
+        for name, extra in (("plain", []), ("avoid", ["--avoid-blocked"]), ("kturn", ["--kturn"])):
+            code, published, commands, metas = run_node(base + extra)
+            self.assertEqual(code, 0, name)
+            recorded[name] = metas[0]["recovery_params"]
+        self.assertEqual((recorded["plain"]["kturn_after"], recorded["plain"]["ban_s"]), (0, 0))
+        self.assertEqual((recorded["avoid"]["kturn_after"], recorded["avoid"]["ban_s"]), (0, 12))
+        self.assertEqual((recorded["kturn"]["kturn_after"], recorded["kturn"]["ban_s"],
+                          recorded["kturn"]["max_attempts"]), (2, 12, 4))
+        self.assertEqual(recorded["kturn"]["kturn_radius_m"], 0.42)
 
     def test_auto_route_without_a_map_is_refused(self):
         tf = types.ModuleType("tf")

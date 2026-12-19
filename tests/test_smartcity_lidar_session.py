@@ -1,4 +1,5 @@
 import json
+import time
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
@@ -150,6 +151,16 @@ def test_notebook_uses_direction_mode_for_the_saved_route(session):
     assert argv[-3:] == ["--route-file", str(path), "--route-direction"]
 
 
+def test_notebook_can_plan_from_live_lidar_map_without_a_saved_route(session):
+    session._query.return_value = "stamp:\n  secs: 42"
+    session.start_decision(auto_route=True)
+    argv = session._start.call_args.args[1]
+    assert argv == ["/usr/bin/python", str(session.node), "--gap", "--duration", "8",
+                    "--center", "--auto-route", "--default-turn", "straight", "--return-to-start"]
+    with pytest.raises(ValueError, match="Chỉ chọn một chế độ tuyến"):
+        session.start_decision(auto_route=True, route=True)
+
+
 def test_relocalized_route_passes_the_saved_map_and_registration(session):
     logs = session.root / "logs"
     logs.mkdir()
@@ -190,6 +201,7 @@ def test_recover_adds_the_measured_tail_distance_and_is_off_by_default(session):
     argv = session._start.call_args.args[1]
     assert argv[argv.index("--recover"):argv.index("--recover") + 3] == [
         "--recover", "--car-rear-m", str(lidar_session.MEASURED_CAR_REAR_M)]
+    assert "--kturn" in argv  # the notebook box now also turns round and avoids the failed direction
     assert lidar_session.MEASURED_CAR_REAR_M == 0.157
 
 
@@ -202,6 +214,7 @@ def test_creep_speed_follows_the_notebook_slow_speed_down(session):
     values = json.loads(Path(session._start.call_args.args[1][-1]).read_text(encoding="utf-8"))
     assert values["creep_speed"] == 0.04 and values["slow_speed"] == 0.04
     session.decision.poll.return_value = 0
+    time.sleep(0.05)  # the config file is named by the clock; Windows ticks about every 15 ms
     session.start_decision(duration=8, speeds=(0.16, 0.12))
     values = json.loads(Path(session._start.call_args.args[1][-1]).read_text(encoding="utf-8"))
     assert values["creep_speed"] == 0.06

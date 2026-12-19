@@ -40,15 +40,18 @@ from runtime.decision_log import DecisionLog  # noqa: E402
 from runtime.obstacle_avoidance import Avoider, load_config  # noqa: E402
 from runtime.recovery import BackUpRecovery  # noqa: E402
 from runtime.smartcity_planner import GraphRefresher, PlannedRouteFollower  # noqa: E402
+from runtime.smartcity_lap import ReturnToStart  # noqa: E402
 from runtime.smartcity_route import RouteFollower, WAYPOINT_RADIUS_M, live_pose, load_route  # noqa: E402
 from runtime.smartcity_saved_map import compose, load_registration, load_saved_map  # noqa: E402
-from runtime.smartcity_speed import validate_trial_speeds  # noqa: E402
+from runtime.smartcity_speed import MAX_TRIAL_SPEED_MPS, is_braking_test_config, validate_trial_speeds  # noqa: E402
 
 DECISION_TOPIC = "/smartcity/decision"
 WATCHDOG_HZ = 10
 DRIVE_TOPIC = "/cmd_vel"
 MAX_DRIVE_S = 300.0  # the longest timed run in the rules; a self-driving run always ends by itself
 COUNTDOWN_S = 3
+BRAKING_TEST_MAX_S = 30.0
+SCAN_PREFLIGHT_S = 3.0  # --drive refuses to start the countdown when no scan arrives within this long
 MAX_COUNTDOWN_S = 60  # long enough to start the recorder after this node, before the car moves
 
 
@@ -150,6 +153,8 @@ def parse_args(argv):
     parser.add_argument("--auto-route", action="store_true",
                         help="with --gap: plan the road ahead from the live /map and pose (runtime/smartcity_planner.py): "
                              "centre line, the junction turns from --turns, slowing before corners")
+    parser.add_argument("--return-to-start", action="store_true",
+                        help="with --auto-route: stop after leaving and returning to the starting pose")
     parser.add_argument("--turns", default="",
                         help="with --auto-route: turns for the next junctions, e.g. left,straight,right")
     parser.add_argument("--default-turn", default="straight", choices=("left", "straight", "right"),
@@ -162,6 +167,21 @@ def parse_args(argv):
                         help="with --recover: ruler-measured distance from the LiDAR centre to the car's rear end, m")
     parser.add_argument("--back-distance", type=float, default=0.35,
                         help="with --recover: the furthest one back-up goes, m (default 0.35)")
+    parser.add_argument("--avoid-blocked", action="store_true",
+                        help="with --recover: after getting stuck, ban the direction the car was facing for 12 s, so the "
+                             "follower picks another way instead of the same gap again (free gap mode only). Does not "
+                             "turn the car round: in a dead end it still gives up after 3 tries")
+    parser.add_argument("--kturn", action="store_true",
+                        help="with --recover (includes --avoid-blocked): back up and avoid the failed direction twice, then "
+                             "turn round in several strokes (reverse and forward with opposite steering, the LiDAR ending "
+                             "each stroke), up to 4 tries in all. Dead ends. Needs room to swing about 0.6 m across; "
+                             "the car moves forward AND back: stay beside it")
+    parser.add_argument("--braking-test", action="store_true",
+                        help="the braking test (F2 test 4): drive straight at a barrier at the constant speed of a config "
+                             "from tools/make_braketest_config.py, up to 0.80 m/s, and stop by itself. Needs --gap "
+                             "--drive, a soft wide barrier, a person beside the car; no other mode option, at most "
+                             "{:.0f} s. The only way to drive above 0.30 m/s without a braking profile".format(
+                                 BRAKING_TEST_MAX_S))
     parser.add_argument("--map-topic", default="/map")
     parser.add_argument("--map-refresh-s", type=float, default=5.0,
                         help="with --auto-route: rebuild the road graph from the newest map this often")
@@ -205,11 +225,24 @@ def main(argv=None):
     if needs_gap and not args.gap:
         print("Refused: F2 route, centering and adaptive speed options require --gap.", file=sys.stderr)
         return 1
+    if args.braking_test:
+        others = (args.adaptive_speed or args.center or args.auto_route or args.recover or args.route_file or
+                  args.saved_map or args.braking_profile or args.route_direction)
+        if not (args.gap and args.drive) or others:
+            print("Refused: --braking-test needs --gap and --drive and no route, centering, recovery, adaptive "
+                  "speed or braking-profile option.", file=sys.stderr)
+            return 1
+        if args.duration > BRAKING_TEST_MAX_S:
+            print("Refused: --braking-test runs at most {:.0f} s.".format(BRAKING_TEST_MAX_S), file=sys.stderr)
+            return 1
     if args.recover and not args.car_rear_m:
         print("Refused: --recover needs --car-rear-m (measure LiDAR centre to rear end with a ruler).", file=sys.stderr)
         return 1
     if args.car_rear_m and not args.recover:
         print("Refused: --car-rear-m only goes with --recover.", file=sys.stderr)
+        return 1
+    if (args.kturn or args.avoid_blocked) and not args.recover:
+        print("Refused: --kturn and --avoid-blocked only go with --recover.", file=sys.stderr)
         return 1
     turns = [t.strip() for t in args.turns.split(",") if t.strip()]
     if any(t not in ("left", "straight", "right") for t in turns) or (turns and not args.auto_route):
@@ -217,6 +250,9 @@ def main(argv=None):
         return 1
     if args.auto_route and (args.route_file or args.saved_map or args.route_direction):
         print("Refused: --auto-route cannot be combined with a drawn or saved route.", file=sys.stderr)
+        return 1
+    if args.return_to_start and not args.auto_route:
+        print("Refused: --return-to-start requires --auto-route.", file=sys.stderr)
         return 1
     if args.route_direction and not (args.route_file or args.saved_map):
         print("Refused: --route-direction requires a live or saved route.", file=sys.stderr)
@@ -237,7 +273,11 @@ def main(argv=None):
     saved_grid = None
     try:
         config = gap_follow.load_config(args.config) if args.gap else load_config(args.config)
-        if args.gap and (args.drive or args.adaptive_speed or args.route_file or args.saved_map or args.braking_profile):
+        if args.braking_test:
+            if not is_braking_test_config(config) or config["cruise_speed"] > MAX_TRIAL_SPEED_MPS:
+                raise ValueError("--braking-test needs a config from tools/make_braketest_config.py with a constant "
+                                 "speed of at most {:.2f} m/s".format(MAX_TRIAL_SPEED_MPS))
+        elif args.gap and (args.drive or args.adaptive_speed or args.route_file or args.saved_map or args.braking_profile):
             braking_profile = validate_trial_speeds(config["cruise_speed"], config["slow_speed"], args.adaptive_speed,
                                                     args.braking_profile, config["look_ahead_m"])
         rospy.init_node("smartcity_decision")
@@ -251,6 +291,7 @@ def main(argv=None):
         else:
             avoider = Avoider(config, sides)
         graph_source = None
+        lap = None
         if args.auto_route:
             import tf
             from nav_msgs.msg import OccupancyGrid
@@ -281,6 +322,9 @@ def main(argv=None):
                 raise ValueError("no {} message in 15 s, so no road graph".format(args.map_topic))
             avoider = PlannedRouteFollower(avoider, lambda: graph_source.graph, get_pose, turns, args.default_turn)
             planner_params = avoider.params
+            if args.return_to_start:
+                lap = ReturnToStart(avoider, get_pose)
+                avoider = lap
             print("Road graph: {} (built in {:.2f} s)".format(graph_source.graph.summary(), graph_source.build_s))
         if args.route_file or args.saved_map:
             import rosgraph
@@ -323,7 +367,12 @@ def main(argv=None):
             check_route_start(route, rospy, attempts=30)
             avoider = route
         if args.recover:  # outermost, so it sees the final decision of whatever drives
-            avoider = BackUpRecovery(avoider, args.car_rear_m, {"back_distance_m": args.back_distance})
+            recovery_options = {"back_distance_m": args.back_distance}
+            if args.kturn:
+                recovery_options.update(kturn_after=2, max_attempts=4, ban_s=12)
+            elif args.avoid_blocked:
+                recovery_options.update(ban_s=12)
+            avoider = BackUpRecovery(avoider, args.car_rear_m, recovery_options)
             recovery_params = dict(avoider.params, car_rear_m=avoider.car_rear_m)
         if not os.path.isdir(args.log_dir):
             os.makedirs(args.log_dir)
@@ -342,11 +391,14 @@ def main(argv=None):
         "logic_sha256": _sha256(os.path.join(ROOT, "runtime", logic + ".py")),
         "adaptive_speed": args.adaptive_speed,
         "auto_route": args.auto_route,
+        "return_to_start": args.return_to_start,
+        "lap_sha256": _sha256(os.path.join(ROOT, "runtime", "smartcity_lap.py")) if args.return_to_start else None,
         "turns": turns, "default_turn": args.default_turn,
         "planner_params": planner_params,
         "planner_sha256": _sha256(os.path.join(ROOT, "runtime", "smartcity_planner.py")) if args.auto_route else None,
         "road_graph_sha256": _sha256(os.path.join(ROOT, "runtime", "road_graph.py")) if args.auto_route else None,
         "map_topic": args.map_topic if args.auto_route else None,
+        "braking_test": args.braking_test,
         "recover": args.recover, "recovery_params": recovery_params,
         "recovery_sha256": _sha256(os.path.join(ROOT, "runtime", "recovery.py")) if args.recover else None,
         "centering": args.center,
@@ -376,6 +428,11 @@ def main(argv=None):
             command_publisher.publish(command)
 
         try:
+            try:  # 18/12: three runs counted down and "drove" 25 s with no /scan at all; say so before the car waits
+                rospy.wait_for_message(args.scan_topic, LaserScan, timeout=SCAN_PREFLIGHT_S)
+            except rospy.ROSException:
+                raise ValueError("no_scan_before_start: no {} message in {:.0f} s; check rostopic hz {} and the "
+                                 "LiDAR, nothing was sent".format(args.scan_topic, SCAN_PREFLIGHT_S, args.scan_topic))
             for left in range(args.countdown, 0, -1):
                 if left <= COUNTDOWN_S or left % 5 == 0:
                     print("DRIVE mode: the car starts in {} s (Ctrl+C to cancel)".format(left))
@@ -400,6 +457,8 @@ def main(argv=None):
     began, rate = rospy.get_time(), rospy.Rate(WATCHDOG_HZ)
     try:
         while not rospy.is_shutdown():
+            if lap is not None and lap.completed:
+                break
             if route is not None and route.failed:
                 break
             if args.duration and rospy.get_time() - began >= args.duration:

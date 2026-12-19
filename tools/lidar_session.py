@@ -144,6 +144,7 @@ class LidarSession:
                 for reason, message in (
                     ("route_start_mismatch", "Xe ở xa điểm đầu. Về vị trí xuất phát hoặc vẽ tuyến mới từ vị trí xe."),
                     ("route_complete", "Xe đã đến đích."),
+                    ("lap_complete", "Xe đã quay lại điểm xuất phát và hoàn thành vòng."),
                     ("route_off_track", "Xe lệch khỏi tuyến. Kiểm tra vị trí và tuyến trên bản đồ."),
                     ("route_pose_jump", "Vị trí xe trên bản đồ thay đổi đột ngột."),
                     ("route_pose_unavailable", "Chưa có vị trí xe từ SLAM."),
@@ -174,9 +175,11 @@ class LidarSession:
         return "\n".join(messages)
 
     def start_decision(self, drive=False, duration=8, speeds=None, adaptive_speed=False,
-                       route=False, saved_route=False, recover=False):
+                       route=False, saved_route=False, recover=False, auto_route=False):
         if not isinstance(duration, int) or not 1 <= duration <= 300:
             raise ValueError("Thời lượng phải là số nguyên từ 1 đến 300 giây.")
+        if auto_route and (route or saved_route):
+            raise ValueError("Chỉ chọn một chế độ tuyến: tự lập từ LiDAR hoặc tuyến đã vẽ.")
         braking_path = None
         config = None
         if speeds is not None:
@@ -205,12 +208,14 @@ class LidarSession:
         if not self._has_message(SCAN_TOPIC):
             raise RuntimeError("Chưa nhận được /scan. Kiểm tra công tắc LiDAR và ROS.")
         argv = ["/usr/bin/python", str(self.node), "--gap", "--duration", str(duration)]
+        if auto_route:
+            argv.extend(["--center", "--auto-route", "--default-turn", "straight", "--return-to-start"])
         if adaptive_speed:
             argv.append("--adaptive-speed")
         if braking_path is not None:
             argv.extend(["--braking-profile", str(braking_path)])
-        if recover:
-            argv.extend(["--recover", "--car-rear-m", str(MEASURED_CAR_REAR_M)])
+        if recover:  # --kturn: back up and ban the failed direction twice, then turn round (runtime/recovery.py)
+            argv.extend(["--recover", "--car-rear-m", str(MEASURED_CAR_REAR_M), "--kturn"])
         if saved_route:
             saved_map = self.root / "logs" / "f2_saved_map.json"
             registration = self.root / "logs" / "f2_registration.json"

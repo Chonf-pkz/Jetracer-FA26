@@ -107,6 +107,9 @@ class GapFollower(object):
         self.previous_heading = 0.0
         self._last_angular = 0.0
         self._hold_left = 0
+        # Headings, in the CAR frame now (degrees, + is left), that proved impossible to drive through: a list of
+        # (centre_deg, half_width_deg). Set by runtime/recovery.py after the car got stuck facing one; free mode only.
+        self.banned_headings = []
         step, limit = self.config["heading_step_deg"], self.config["max_heading_deg"]
         headings = [0.0]
         for index in range(1, int(limit // step) + 1):
@@ -252,6 +255,9 @@ class GapFollower(object):
         turn_speed = cruise - (cruise - slow) * abs(angular) / config["max_steer"]
         return min(clearance_speed, turn_speed)
 
+    def _allowed(self, heading):
+        return not any(abs(heading - centre) <= half for centre, half in self.banned_headings)
+
     def _choose(self, free):
         config = self.config
         center = free[0.0]
@@ -261,26 +267,33 @@ class GapFollower(object):
             return self._stop("obstacle_too_close") + (0.0,)
         if (self.adaptive_speed and self.previous_heading
                 and config["slow_distance_m"] <= center < config["slow_distance_m"] + 0.08
-                and free[self.previous_heading] >= config["slow_distance_m"]):
+                and free[self.previous_heading] >= config["slow_distance_m"]
+                and self._allowed(self.previous_heading)):
             state = AVOID_LEFT if self.previous_heading > 0 else AVOID_RIGHT
             return state, "keep_gap_heading", self.previous_heading
-        if center >= config["slow_distance_m"]:
+        if center >= config["slow_distance_m"] and self._allowed(0.0):
             self.side = 0
             self._hold_left = 0
             self.previous_heading = 0.0
             return FORWARD, "clear", 0.0
         # Turn early (an Ackermann car needs room): first look for a heading that is free as
         # far as "straight on" would need, then settle for one clearly better than ahead.
+        # A banned heading is never chosen, even when the LiDAR says it is clear: that is how the car got stuck.
+        candidates = [h for h in free if self._allowed(h)]
+        if not candidates:
+            return self._stop("blocked_direction") + (0.0,)
         better = center + 0.1
-        best = max(free.values())
-        open_headings = [h for h in free if free[h] >= config["slow_distance_m"]]
+        best = max(free[h] for h in candidates)
+        open_headings = [h for h in candidates if free[h] >= config["slow_distance_m"]]
         if not open_headings:
-            open_headings = [h for h in free if free[h] >= max(config["go_distance_m"], better)]
+            open_headings = [h for h in candidates if free[h] >= max(config["go_distance_m"], better)]
         if not open_headings:
             if best < better:
+                if not self._allowed(0.0):
+                    return self._stop("blocked_direction") + (0.0,)  # slowly straight on is the banned way
                 self.previous_heading = 0.0
                 return SLOW, "no_better_heading", 0.0
-            open_headings = [h for h in free if free[h] >= best - 0.05]
+            open_headings = [h for h in candidates if free[h] >= best - 0.05]
 
         def cost(h):
             other_side = self.side and h * self.side < 0
