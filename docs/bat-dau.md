@@ -1,5 +1,7 @@
 # Mở máy lên làm gì
 
+Nếu đang thử bài Camera-only, dùng hướng dẫn R5 dành cho `jetracer-2` và cấu hình mặt sàn tương ứng. Kết quả mô phỏng và kiểm thử trên PC được ghi riêng với kết quả trên xe. [Hướng dẫn Camera-only](../camera_only/README.md)
+
 Chép lệnh theo thứ tự từ trên xuống. Ngữ cảnh đầy đủ (thể lệ, xe, các phát hiện): [smartcity-project-context.md](smartcity-project-context.md).
 
 **Đường dẫn trên xe (18/12/2026):** code nằm ở `~/Dekisugi/smartcity-f1` và `~/Dekisugi/smartcity-f2` (`/home/jetson/Dekisugi/...`), không còn ở `~/smartcity-f1` hay `~/smartcity-f2`. Mọi lệnh bên dưới đã đổi theo. Lệnh nào thấy `No such file or directory` thì kiểm tra lại bằng `ls -d ~/Dekisugi/smartcity-f2`. Log và bag cũ trước 18/12 có thể vẫn ở đường dẫn cũ.

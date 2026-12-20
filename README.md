@@ -1,5 +1,7 @@
 # Jetracer-FA26 — Speedtrack benchmarks
 
+Bài Camera-only Smart City có hướng dẫn triển khai R5, thu dữ liệu và kiểm thử riêng. [Mở Camera-only](camera_only/README.md)
+
 Ba hướng dùng chung session split, preprocessing có manifest, controller ga và
 giao thức đo trên xe. Smartcity là phase tiếp theo.
 
