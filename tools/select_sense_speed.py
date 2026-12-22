@@ -36,8 +36,7 @@ def evaluate(manifest):
                              if d.get("driving") and d.get("linear", 0) > 0
                              and isinstance(d.get("free_m"), dict) and d["free_m"].get("center") is not None]
         moving_min = min(moving_clearances) if moving_clearances else None
-        completed = run["completed"] is True and (
-            not meta.get("return_to_start") or "lap_complete" in reasons)
+        completed = run["completed"] is True and "lap_complete" in reasons
         clean = (completed and run["collisions"] == 0 and run["interventions"] == 0
                  and summary["recovery_exhausted"] == 0 and not (reasons & FAULTS)
                  and moving_min is not None and moving_min >= min_clearance)

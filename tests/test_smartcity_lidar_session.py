@@ -27,6 +27,24 @@ def test_started_stack_uses_only_slam_once(session):
     session._start.assert_called_once_with("slam", ["roslaunch", "jetracer", "slam.launch"])
 
 
+def test_flat_jetson_deployment_takes_priority_over_old_tools_directory(tmp_path):
+    from tools.lidar_session import LidarSession
+
+    (tmp_path / "decision_node.py").touch()
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "decision_node.py").touch()
+    workspace = tmp_path / "catkin_ws"
+    (workspace / "devel").mkdir(parents=True)
+    (workspace / "devel" / "setup.bash").touch()
+
+    session = LidarSession(tmp_path, workspace)
+    assert session.node == tmp_path / "decision_node.py"
+
+    notebook = json.loads((Path(__file__).resolve().parents[1] / "smartcity_f2.ipynb").read_text(encoding="utf-8"))
+    source = "".join(line for cell in notebook["cells"] for line in cell.get("source", []))
+    assert 'tools_dir = root if (root / "lidar_session.py").is_file() else root / "tools"' in source
+
+
 def test_reuses_running_stack_and_refuses_partial_stack_with_camera(session):
     session._query.return_value = "/rosout\n/csi_cam_0\n/rplidarNode\n/jetracer\n"
     assert session.start_ros() == "existing"

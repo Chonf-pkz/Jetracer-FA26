@@ -2,6 +2,8 @@
 
 Chép lệnh theo thứ tự từ trên xuống. Ngữ cảnh đầy đủ (thể lệ, xe, các phát hiện): [smartcity-project-context.md](smartcity-project-context.md).
 
+**Chốt tốc độ theo sa bàn thật (22/12):** trong notebook F2 chọn **Tự lập đường LiDAR (ưu tiên thẳng)** và **Ga thích ứng**; chỉ tính một vòng khi log có `lap_complete` sau khi xe rời gốc và quay về. Bắt đầu 0,25 / 0,15 m/s (thoáng / né), hai lượt sạch cùng bố trí rồi thử 0,30 và 0,40 theo [quy trình chọn tốc độ](smartcity-f2.md#chọn-tốc-độ-thi-từ-lượt-toàn-sa-bàn). Chưa có log mới từ sa bàn thật nên chưa chốt tốc độ tối đa hay tăng tốc lùi. Lùi hiện 0,15 m/s theo `runtime/recovery.py`; chỉ tăng sau khi đo quãng trôi khi dừng lùi và khoảng trống sau đuôi trên chính sa bàn thử.
+
 **Đường dẫn trên xe (18/12/2026):** code nằm ở `~/Dekisugi/smartcity-f1` và `~/Dekisugi/smartcity-f2` (`/home/jetson/Dekisugi/...`), không còn ở `~/smartcity-f1` hay `~/smartcity-f2`. Mọi lệnh bên dưới đã đổi theo. Lệnh nào thấy `No such file or directory` thì kiểm tra lại bằng `ls -d ~/Dekisugi/smartcity-f2`. Log và bag cũ trước 18/12 có thể vẫn ở đường dẫn cũ.
 
 **Hạn (tính từ 15/12/2026):** Shared Lab hết **24/12** (người dùng báo 15/12; thể lệ ghi 19/12), Technical Paper nộp trước **20/12 23:59**, Chung kết **27/12**.

@@ -30,9 +30,11 @@ class LidarSession:
     def __init__(self, root, workspace):
         self.root = Path(root).resolve()
         self.setup = Path(workspace).expanduser() / "devel" / "setup.bash"
-        self.node = self.root / "tools" / "decision_node.py"
+        # On the Jetson the F2 files are copied flat into smartcity-f2/.
+        # A leftover tools/ directory from an older checkout must not shadow them.
+        self.node = self.root / "decision_node.py"
         if not self.node.is_file():
-            self.node = self.root / "decision_node.py"
+            self.node = self.root / "tools" / "decision_node.py"
         for path in (self.setup, self.node):
             if not path.is_file():
                 raise RuntimeError("Thiếu file {}".format(path))

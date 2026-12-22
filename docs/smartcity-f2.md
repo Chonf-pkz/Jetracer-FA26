@@ -9,10 +9,11 @@ Khi xe có kết nối, đồng bộ bản F2 từ PowerShell ở thư mục g�
 ```powershell
 ssh jetson@jetracer-5 "mkdir -p ~/Dekisugi/smartcity-f2/runtime ~/Dekisugi/smartcity-f2/logs"
 scp smartcity_f2.ipynb tools/lidar_session.py tools/decision_node.py tools/f2_dashboard.py tools/f2_map.html tools/f2_recorded_map.json tools/record_run.py configs/smartcity_record_f2.json configs/smartcity_record_sense.json jetson@jetracer-5:~/Dekisugi/smartcity-f2/
-scp runtime/__init__.py runtime/decision_log.py runtime/obstacle_avoidance.py runtime/gap_follow.py runtime/lidar_centering.py runtime/road_graph.py runtime/smartcity_planner.py runtime/smartcity_lap.py runtime/smartcity_route.py runtime/smartcity_speed.py runtime/smartcity_saved_map.py jetson@jetracer-5:~/Dekisugi/smartcity-f2/runtime/
+scp runtime/__init__.py runtime/decision_log.py runtime/obstacle_avoidance.py runtime/gap_follow.py runtime/lidar_centering.py runtime/road_graph.py runtime/smartcity_planner.py runtime/smartcity_lap.py runtime/smartcity_route.py runtime/smartcity_speed.py runtime/smartcity_saved_map.py runtime/recovery.py jetson@jetracer-5:~/Dekisugi/smartcity-f2/runtime/
 ```
 
 Nếu dashboard cũ đang chạy, dừng phiên do notebook cũ mở rồi khởi động lại bằng bản F2 mới để nạp giao diện và mã ROS đã cập nhật.
+Nếu bảng báo thiếu `tools/f2_dashboard.py` dù file `f2_dashboard.py` đã chép vào `smartcity-f2/`, chép lại `smartcity_f2.ipynb` và `lidar_session.py` từ bản này, rồi **Restart Kernel** và chạy lại cell notebook. Bản cũ ưu tiên nhầm thư mục `tools/` còn sót trên xe.
 
 Từ PowerShell trên PC, mở chuyển tiếp cổng và giữ cửa sổ đó trong lúc dùng bảng.
 
@@ -96,7 +97,7 @@ Chép mỗi `decision_*.jsonl` cùng file `.meta.json` tương ứng về PC. T�
 ]}
 ```
 
-Chạy `python tools/select_sense_speed.py sense_runs.json`. Công cụ chỉ đề xuất mức có ít nhất hai lượt hoàn thành sạch trên cùng bố trí, **khoảng trống phía trước khi xe còn tiến ít nhất 0,10 m**, không lỗi cảm biến hoặc hết lượt lùi; chọn theo **trung vị thời gian hoàn thành**, rồi in số lần lùi và khoảng trống nhỏ nhất để xem lại. Có thể đặt `minimum_moving_clearance_m` trong manifest theo khoảng dự phòng đã đo trên xe. Nếu trả `null`, chưa đủ dữ liệu để chốt tốc độ. Thử lại mức đã chọn ở một bố trí khác trước ngày thi; kết quả giả lập hoặc một lượt đơn lẻ không đủ xác nhận độ ổn định.
+Chạy `python tools/select_sense_speed.py sense_runs.json`. Công cụ chỉ đề xuất mức có ít nhất hai lượt hoàn thành sạch trên cùng bố trí, **log có `lap_complete` khi xe quay lại điểm xuất phát**, **khoảng trống phía trước khi xe còn tiến ít nhất 0,10 m**, không lỗi cảm biến hoặc hết lượt lùi; chọn theo **trung vị thời gian hoàn thành**, rồi in số lần lùi và khoảng trống nhỏ nhất để xem lại. Có thể đặt `minimum_moving_clearance_m` trong manifest theo khoảng dự phòng đã đo trên xe. Nếu trả `null`, chưa đủ dữ liệu để chốt tốc độ. Thử lại mức đã chọn ở một bố trí khác trước ngày thi; kết quả giả lập hoặc một lượt đơn lẻ không đủ xác nhận độ ổn định.
 
 ## Đo sai số vị trí
 
