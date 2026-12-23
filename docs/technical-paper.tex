@@ -1,0 +1,326 @@
+% Based on the IEEE Conference template dated June 27, 2024, supplied by the organizers.
+% Use the supplied IEEEtran.cls and its default Letter paper size.
+% Overleaf: set this file as the main document and use pdfLaTeX or XeLaTeX.
+% Complete the camera sections and update the abstract and keywords before checking the 6--8 page limit.
+\documentclass[conference]{IEEEtran}
+% \IEEEoverridecommandlockouts % Enable this only if a funding footnote is needed.
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T5]{fontenc}
+  \usepackage[utf8]{inputenc}
+\else
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes-regular.otf}[
+    BoldFont=texgyretermes-bold.otf,
+    ItalicFont=texgyretermes-italic.otf,
+    BoldItalicFont=texgyretermes-bolditalic.otf]
+\fi
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx,textcomp,xcolor}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Camera and LiDAR for Autonomous Driving on the JetRacer Smart City Course}
+\author{\IEEEauthorblockN{Lê Nhật Khanh and Hồ Lê Thiên An}
+\IEEEauthorblockA{\textit{Dekisugi}\\
+Ho Chi Minh City, Viet Nam}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This paper studies autonomous driving on the JetRacer Smart City course. For obstacle avoidance, a two-dimensional LiDAR controller checks clearance along candidate headings and stops when observations are unavailable or obstacles are too close. On 479 replayed scans, it selected avoidance on 207 scans, compared with 17 for a three-corridor baseline. All 475 decisions in the driving bag matched the node log, with 473 linked to input scans and two stops issued without a scan. Over 32 valid straight-line braking trials, the maximum travel after a stop command ranged from 0.026 to 0.132 meters across commanded speeds of 0.15 to 0.80 meters per second.
+% TODO(camera): Add the camera contribution and its quantitative results.
+\end{abstract}
+
+\begin{IEEEkeywords}
+JetRacer, autonomous driving, 2D LiDAR, obstacle avoidance, local navigation, ROS.
+\end{IEEEkeywords}
+
+\section{Introduction}
+The JetRacer Smart City challenge includes traffic cues and obstacle avoidance. Its SENSE task requires navigating static obstacles, obstacles at undisclosed locations, and narrow corridors \cite{rules}. Our local controller selects headings from the current scan, accounting for vehicle width, and logs the sensor input, decision, and command for each event.
+
+The LiDAR evaluation addresses three questions. \textbf{RQ1} asks how evaluating multiple headings changes the distribution of forward, slow, avoid, and stop decisions relative to three fixed corridors on the same sequence of scans. \textbf{RQ2} asks how reliably decisions can be traced to their input scans and how the timing of decisions varies during bag recording. \textbf{RQ3} asks what constraints the observed straight-line stopping distances and turning radii place on speed and gap selection.
+
+% TODO(camera): Add the camera research question and contribution.
+
+\section{Related Work}
+\subsection{LiDAR}
+Follow the Gap selects headings based on openings between obstacles \cite{sezer2012}. The Vector Field Histogram identifies low-density directions using a local grid and an angular histogram \cite{borenstein1991}. Our controller evaluates vehicle-width corridors directly against clusters from the current scan, so it retains less spatial state, but objects can disappear from its representation when they stop producing returns. GMapping estimates a trajectory and occupancy grid for route guidance \cite{grisetti2007}. The replay experiment isolates local avoidance by leaving route guidance disabled.
+
+\subsection{Camera}
+% TODO(camera): Review related work on camera-based perception.
+
+\section{Method}
+\subsection{LiDAR Data Flow}
+The Robot Operating System (ROS) node computes clearance and selects an action from each \code{/scan} message (Fig.~\ref{fig:pipeline}). It publishes longitudinal and steering commands on \code{/cmd\_vel} while driving is enabled. Each decision includes the input scan timestamp, state, reason, clearance, selected heading, and command. The node logs it to a JSON Lines (JSONL) file and publishes it on \code{/smartcity/decision} for bag recording.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+    font=\footnotesize, node distance=3mm and 5mm,
+    block/.style={draw,align=center,minimum height=6mm,inner sep=3pt},
+    flow/.style={-{Latex[length=1.6mm]},semithick}]
+  \node[block] (scan) {\code{/scan}};
+  \node[block,right=of scan] (prep) {Transform\\and cluster};
+  \node[block,right=of prep] (free) {Clearance\\by heading};
+  \node[block,below=of free] (policy) {Select heading\\and speed};
+  \node[block,left=of policy] (cmd) {\code{/cmd\_vel}};
+  \node[block,below=of policy] (log) {Decision and scan time};
+  \node[block,left=of log] (bag) {rosbag};
+  \draw[flow] (scan) -- (prep);
+  \draw[flow] (prep) -- (free);
+  \draw[flow] (free) -- (policy);
+  \draw[flow] (policy) -- (cmd);
+  \draw[flow] (policy) -- (log);
+  \draw[flow] (log) -- (bag);
+  \draw[flow,densely dashed] (cmd) -- (bag);
+  \draw[flow,densely dashed] (scan) |- (bag);
+\end{tikzpicture}
+\caption{LiDAR processing and recording. The node also writes decisions to a JSONL file.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Preprocessing and Corridor Geometry}
+For beam $i$, let $r_i$ be the measured range, $\psi$ the LiDAR yaw offset, and $(t_x,t_y)$ the translation into the vehicle frame. Using the start angle and increment in the \code{LaserScan} message \cite{laserscan}, the transformed point is
+\begin{equation}
+\begin{aligned}
+\alpha_i &= \theta_{\min}+i\Delta\theta+\psi,\\
+(x_i,y_i) &= (t_x+r_i\cos\alpha_i,\ t_y+r_i\sin\alpha_i).
+\end{aligned}
+\end{equation}
+The $x$ axis points forward and $y$ points left. Replay uses $\psi=180^\circ$ and $t_x=t_y=0$. The controller discards invalid returns and points within a rectangular vehicle mask. It groups consecutive points, including across the circular scan boundary, if they are at most 0.08\,m apart, and retains clusters of at least three points.
+
+For a candidate heading $\phi$, $a_i$ is the longitudinal distance from the assumed front of the vehicle and $b_i$ is the lateral distance from the corridor center. Let $F$ denote the front offset from the origin, $w$ the configured half-width, $m$ the lateral margin, and $D$ the local look-ahead distance. Clearance is computed as
+\begin{equation}
+\begin{aligned}
+a_i(\phi)&=x_i\cos\phi+y_i\sin\phi-F,\\
+b_i(\phi)&=-x_i\sin\phi+y_i\cos\phi,\\
+d(\phi)&=\min\bigl(\{D\}\cup\{a_i(\phi):\\[-2pt]
+&\hspace{3.4em}a_i(\phi)>0,\ |b_i(\phi)|\leq w+m\}\bigr).
+\end{aligned}
+\label{eq:clearance}
+\end{equation}
+Only retained cluster points enter \eqref{eq:clearance}. A value of $d(\phi)=D$ indicates that no closer cluster was detected in the tested corridor.
+
+\begin{table}[!t]
+\caption{Parameters Used in Controlled Replay}
+\label{tab:params}
+\centering\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+Parameter & Value\\
+\midrule
+Local look-ahead $D$ & 2.00\,m\\
+LiDAR-to-front distance $F$ & 0.13\,m\\
+Half-width $w$ and lateral margin $m$ & 0.10 and 0.03\,m\\
+Stop and straight-ahead thresholds & 0.20 and 0.90\,m\\
+Maximum scan age & 0.50\,s\\
+Minimum valid beam fraction & 20\%\\
+Cruise and avoidance/slow commands & 0.15 and 0.12\,m/s\\
+Baseline lateral corridor offset & 0.40\,m\\
+Heading range and increment & $\pm90^\circ$ and $5^\circ$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Heading Selection}
+The \code{Avoider} baseline checks a central corridor, two laterally shifted parallel corridors, and the strips between them. It favors driving straight when the center is clear, uses a fixed steering command for avoidance, and retains the selected side across scans.
+
+\code{GapFollower} evaluates 37 headings from $-90^\circ$ to $90^\circ$ in $5^\circ$ increments. Below the stop threshold it commands a stop, and at or above the straight-ahead threshold it favors $0^\circ$. Between the thresholds it first considers headings with at least 0.90\,m of clearance. Its next test requires at least 0.60\,m and a 0.10\,m gain over straight-ahead clearance. If that test also fails, it considers headings near the best available clearance or proceeds slowly straight ahead. The controller favors small deviations, penalizes side changes, breaks ties by clearance, and limits steering. Table~\ref{tab:params} lists the main parameters.
+
+The controller limits steering changes between scans and can hold the selected side for up to 10 scans (approximately 1.25\,s at 8\,Hz) while a feasible heading remains. With adaptive speed enabled, hysteresis around the straight-ahead threshold can retain the previous avoidance heading.
+
+\subsection{Speed Control, Observation Loss, and Recovery}
+The controller stops for stale scans, too few valid beams, or a nearby obstacle in the front corridor. A separate watchdog issues a \code{no\_scan} stop on timeout.
+
+Adaptive speed uses $d_{\rm avail}=\min\{d(0),d(\phi)\}$ to interpolate from zero at the stop threshold to the slow command at 0.60\,m and the cruise command at 0.90\,m. Large steering commands further limit speed. The braking profile uses the maximum observed stopping distance $s_j$ at command level $v_j$ to set the clearance requirement
+\begin{equation}
+c_j = m_{\rm stop}+\max_{k\le j}s_k,
+\end{equation}
+where $m_{\rm stop}=0.15\,\mathrm{m}$. The braking speed cap is the highest command level with $c_j\le d_{\rm avail}$.
+
+Recovery checks rear clearance, reverses a limited distance, and reevaluates the scan. It can attempt a multi-point turn if the vehicle remains blocked, checking clearance for each movement. The controller limits attempts and can temporarily exclude headings that led to a blockage.
+
+\subsection{Camera}
+% TODO(camera): Describe the architecture, preprocessing, model, and sensor integration.
+
+\section{Experimental Setup}
+\subsection{Vehicle and Data}
+The experiments used \code{jetracer-5}, with an NVIDIA Jetson Nano, ROS 1 Melodic, and a 2D LiDAR. The vehicle measured approximately 0.18\,m wide, with a 0.155\,m wheelbase. The configured corridor is 0.26\,m wide. The 0.13\,m LiDAR-to-front offset is the mean of two LiDAR measurements (0.103 and 0.157\,m). The December 2026 data include stationary recordings, autonomous track runs, and braking and turning trials.
+
+\subsection{Controlled Replay}
+For RQ1, we replayed all 479 scans recorded between the first and last decision timestamps in the \code{f1drive} bag (11.542--71.464\,s). A supplementary check used the 241 scans in the December 10 \code{driven} bag.
+
+We reset both controllers for each sequence and supplied the same scans in recorded order. Scan age was the recording time minus the scan timestamp. Both controllers could avoid on either side and shared coordinate transforms, vehicle geometry and margins, clearance thresholds, look-ahead, scan filtering, and speed commands. Replay excluded adaptive speed, route guidance, recovery, and the live watchdog.
+
+We paired decisions by scan, counted forward, slow, avoid, and stop states, and counted transitions between consecutive decisions. For steering command $u_i$ at scan $i$, we measured total variation $\sum_{i=2}^{n}|u_i-u_{i-1}|$ and maximum step $\max_{i\ge 2}|u_i-u_{i-1}|$. Separate ablations disabled the steering step limit or the side hold. A sensitivity test varied the straight-ahead threshold over 0.75, 0.90, and 1.05\,m. All conditions used the same recorded trajectory.
+
+\subsection{Timing Traceability and Motion Measurements}
+For RQ2, we compared full decision records in the bag and JSONL, then matched each decision's scan timestamp to a \code{/scan} message within $10\,\mathrm{\mu s}$. We measured delay from the scan timestamp to both the bag recording time and the node's \code{wall\_s} time. The scan timestamp refers to the first beam \cite{laserscan}, so both delays include scan acquisition and data transfer.
+
+For RQ3, the vehicle approached a wide, flat barrier at a constant speed command with a 0.60\,m stop threshold. Travel after the stop command was the clearance at the first stop decision minus the clearance at rest. Of 40 braking logs, five lacked a stop after forward motion and three showed an unexpected increase in approach clearance. We report the maximum at each speed for the 32 valid trials.
+
+Turning trials used a magnitude of 0.15\,m/s and fixed steering. We estimated speed $v$ and yaw rate $\omega$ by matching consecutive scans, computed $R_{\mathrm{LiDAR}}=|v/\omega|$, then converted this to rear-axle radius using the longitudinal offset. A reverse trial at the same steering command checked the sign of the yaw rate.
+
+\subsection{Camera}
+% TODO(camera): Document the dataset, equipment, controls, and metrics.
+
+\subsection{Reproducibility}
+Replay used repository revision \code{e272b0e} and its configuration files. The timing check uses the two files below.
+{\raggedright\par
+\code{f1drive\_20261215T104554Z.bag}\par
+\code{decision\_20261215T104537Z.jsonl}\par}
+The tools \code{check\_decisions.py}, \code{braking\_table.py}, and \code{turn\_analysis.py} reproduce the log checks and motion estimates.
+
+\section{Results}
+\subsection{Decision Comparison on Replayed Scans}
+\begin{table}[!t]
+\caption{Decisions in the 479-Scan Replay Window}
+\label{tab:replay}
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Metric & Baseline & Heading-based\\
+\midrule
+Forward & 257 & 263\\
+Slow & 205 & 9\\
+Avoid & 17 & 207\\
+Stop & 0 & 0\\
+State transitions & 31 & 29\\
+Total steering variation & 1.60 & 6.37\\
+Maximum steering step & 0.200 & 0.200\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The avoidance rate increased from 3.5\% to 43.2\% (Table~\ref{tab:replay}). Of the baseline's 205 slow decisions, 198 became right-avoidance decisions in the heading-based controller. Both controllers selected only right-side avoidance in this window. They also stopped on all 241 scans in the supplementary bag because of close obstacles.
+
+Disabling the steering step limit increased the largest step from 0.200 to 0.524, with total variation unchanged at 6.37. Disabling side hold left the commands unchanged in this right-only sequence. At straight-ahead thresholds of 0.75, 0.90, and 1.05\,m, avoidance counts were 61, 207, and 312, and state-transition counts were 8, 29, and 17, respectively. The median forward clearance was 0.914\,m, close to the default threshold where state changes were most frequent.
+
+\subsection{Track Operation and Decision Traceability}
+A separate track run on December 15 logged 485 decisions over 59.8\,s with no stop commands. The operator reported that the vehicle passed obstacles and a narrow section, then continued straight at two junctions. Estimated forward clearance reached 0.48\,m, and the controller transitioned between states 39.2 times per minute, with repeated switching near 0.90\,m. A stationary bag recorded 1,933 scans in 239.84\,s at 8.06\,Hz.
+
+\begin{table}[!t]
+\caption{Stream Timing in the 90\,s Autonomous-Driving Bag}
+\label{tab:bag}
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Stream & Messages & Hz & Max. gap (s)\\
+\midrule
+\code{/scan} & 719 & 8.00 & 0.263\\
+\code{/smartcity/decision} & 475 & 7.91 & 0.786\\
+\code{/cmd\_vel} & 476 & 7.93 & 0.687\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All 475 decisions in the autonomous-driving bag matched their JSONL records. Of these, 473 (99.6\%) matched input scans, and two were \code{no\_scan} stops. Median and maximum scan-to-decision delays were 0.171 and 0.834\,s at the recorder and 0.166 and 0.300\,s at the node. The 719 scans include periods before and after the decision window (Table~\ref{tab:bag}).
+
+The 0.786\,s decision gap ended with a message recorded 0.654\,s after its node timestamp. Meanwhile, the bag still recorded scans every 0.12--0.14\,s (Fig.~\ref{fig:timeline}). The two \code{no\_scan} stops occurred earlier, near 23.784 and 23.786\,s in the bag.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[x=4.1cm,y=5mm,font=\footnotesize]
+  \foreach \x/\ticktext in {0/{42.9},0.4/{43.3},0.8/{43.7},1.2/{44.1}} {
+    \draw[black!20] (\x,0) -- (\x,3.35);
+    \node[below] at (\x,0) {\ticktext};
+  }
+  \node[left] at (0,3) {Scan};
+  \node[left] at (0,2) {Command};
+  \node[left] at (0,1) {Decision};
+  \foreach \x in {0.067,0.183,0.323,0.441,0.565,0.685,0.808,0.931,1.069,1.189}
+    \fill (\x,3) circle[radius=1.1pt];
+  \foreach \x in {0.115,0.225,0.361,1.048,1.119,1.243}
+    \draw[thick] (\x,1.85) -- (\x,2.15);
+  \foreach \x in {0.120,0.228,1.015,1.052,1.124,1.244}
+    \fill (\x,1) circle[radius=1.1pt];
+  \draw[<->] (0.228,0.64) -- (1.015,0.64)
+    node[midway,below,inner sep=1pt] {0.786\,s};
+  \draw (0,0) -- (1.27,0);
+  \node[below] at (0.63,-0.62) {Time since bag start (s)};
+\end{tikzpicture}
+\caption{Bag recording times around the longest recorded gap in the decision stream. Each mark represents one message.}
+\label{fig:timeline}
+\end{figure}
+
+In four exploratory runs, the maximum node gap was 0.17\,s without bag recording, 0.69\,s with synchronous JSONL writes and bag recording, 0.56\,s with lower recorder priority, and 0.28\,s with background JSONL writes. Neither of the last two runs issued a \code{no\_scan} stop.
+
+\subsection{Stopping Distance, Turning Radius, and Recovery}
+\begin{table}[!t]
+\caption{Maximum Travel After a Stop Command in Straight-Line Trials}
+\label{tab:brake}
+\centering
+\begin{tabular}{@{}rrr@{}}
+\toprule
+Speed command (m/s) & Valid trials & Maximum (m)\\
+\midrule
+0.15 & 5 & 0.026\\
+0.20 & 5 & 0.029\\
+0.25 & 5 & 0.041\\
+0.30 & 5 & 0.040\\
+0.40 & 2 & 0.058\\
+0.50 & 2 & 0.066\\
+0.60 & 2 & 0.093\\
+0.70 & 3 & 0.116\\
+0.80 & 3 & 0.132\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Maximum travel after a stop command rose from 0.026 to 0.132\,m across the nine command levels (Table~\ref{tab:brake}). The 0.15\,m margin gives a clearance requirement of 0.282\,m at the 0.80\,m/s command. In turning trials, rear-axle radii were 0.738, 0.422, and 0.423\,m at steering commands of $+0.20$, $+0.40$, and $+0.60$, suggesting saturation near a wheel angle of 20 degrees. At $+0.40$, yaw rate reversed from $+0.303$ to $-0.306\,\mathrm{rad/s}$ in one forward/reverse pair.
+
+One December 19 recovery log showed the vehicle resuming forward travel after a three-movement turn, with 1.70\,m of forward clearance. Another run ended with \code{recovery\_exhausted} after three straight reverse attempts. Recovery distances and contacts were not measured.
+
+\subsection{Camera}
+% TODO(camera): Add quantitative results, plots, and supporting evidence.
+
+\section{Discussion}
+\subsection{Heading-Selection Tradeoffs}
+Angular sampling exposes gaps between the baseline's fixed corridors. The preference for small heading deviations is consistent with the vehicle continuing straight at open junctions. The track run's repeated switches near 0.90\,m suggest that hysteresis could address forward-to-avoidance switching. Similar state-transition counts in Table~\ref{tab:replay} coexist with substantially different steering variation, so both measures matter when comparing stability.
+
+\subsection{Control Interruptions and Speed}
+At a constant 0.15\,m/s, the observed 0.69\,s node gap would correspond to approximately 0.10\,m of travel. The recorder can add delay that does not represent time spent holding a command. Logging volume and synchronous writes are possible contributors, but the exploratory runs did not control all conditions or record CPU and I/O-wait data.
+
+\subsection{Kinematic Constraints and Recovery}
+The approximately 0.84\,m rear-axle turning diameter exceeds one test segment's 0.58\,m width, even before accounting for the body and margins. Passing the 0.26\,m corridor check therefore does not establish that a turning approach is feasible. Checking the footprint swept along a predicted arc would account for this difference. Reversing can reveal a new gap, but the controller can still choose the same blocked heading. Paired recovery trials would isolate this effect from the starting pose and layout.
+
+\subsection{Camera}
+% TODO(camera): Interpret the results and analyze failure modes.
+
+\section{Limitation}
+\subsection{LiDAR}
+Low objects, sparse returns, and the LiDAR's minimum sensing distance can create blind spots. The three-point filter can discard narrow or distant obstacles. Detection rates for low obstacles, lighting sensitivity, repeated contact counts, and SENSE completion rates remain unmeasured.
+
+Replay measures decisions on a shared trajectory. Closed-loop controllers generate different scan sequences, and consecutive replay decisions are temporally correlated. Paired track trials with fixed starting poses and obstacle layouts are needed to estimate completion rates and interventions. Braking depends on scan timing, floor, and battery conditions. Turning estimates rely on scan matching and one trial per main setting, so an independent motion reference would help quantify their uncertainty.
+
+\subsection{Camera}
+% TODO(camera): Document observed limitations.
+
+% TODO(camera): Add references in citation order.
+\begin{thebibliography}{00}
+\bibitem{rules}
+Jetson AI Racer Challenge Organizing Committee, \emph{Jetson AI Racer Challenge Rules---Fall 2026}, FPT University, 2026, secs. 8.4 and 8.6--8.8 (in Vietnamese).
+
+\bibitem{sezer2012}
+V. Sezer and M. Gokasan, \textquotedblleft A novel obstacle avoidance algorithm: Follow the gap method,\textquotedblright{} \emph{Robotics and Autonomous Systems}, vol. 60, no. 9, pp. 1123--1134, 2012, doi: \href{https://doi.org/10.1016/j.robot.2012.05.021}{10.1016/j.robot.2012.05.021}.
+
+\bibitem{borenstein1991}
+J. Borenstein and Y. Koren, \textquotedblleft The vector field histogram---fast obstacle avoidance for mobile robots,\textquotedblright{} \emph{IEEE Trans. Robot. Autom.}, vol. 7, no. 3, pp. 278--288, 1991, doi: \href{https://doi.org/10.1109/70.88137}{10.1109/70.88137}.
+
+\bibitem{grisetti2007}
+G. Grisetti, C. Stachniss, and W. Burgard, \textquotedblleft Improved techniques for grid mapping with Rao--Blackwellized particle filters,\textquotedblright{} \emph{IEEE Trans. Robot.}, vol. 23, no. 1, pp. 34--46, 2007, doi: \href{https://doi.org/10.1109/TRO.2006.889486}{10.1109/TRO.2006.889486}.
+
+\bibitem{laserscan}
+Open Robotics, \textquotedblleft sensor\_msgs/LaserScan message,\textquotedblright{} \emph{ROS Melodic documentation}. [Online]. Available:
+\url{https://docs.ros.org/en/melodic/api/sensor_msgs/html/msg/LaserScan.html}
+\end{thebibliography}
+
+\end{document}
