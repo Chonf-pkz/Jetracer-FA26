@@ -219,8 +219,24 @@ def test_recover_adds_the_measured_tail_distance_and_is_off_by_default(session):
     argv = session._start.call_args.args[1]
     assert argv[argv.index("--recover"):argv.index("--recover") + 3] == [
         "--recover", "--car-rear-m", str(lidar_session.MEASURED_CAR_REAR_M)]
-    assert "--kturn" in argv  # the notebook box now also turns round and avoids the failed direction
+    assert "--kturn" not in argv
     assert lidar_session.MEASURED_CAR_REAR_M == 0.157
+
+
+def test_race_notebook_launches_directed_reverse_lap_without_legacy_recovery(session):
+    from unittest.mock import patch
+
+    session._query.return_value = "stamp:\n  secs: 42"
+    path = session.root / "logs" / "race_course.json"
+    with patch.object(session, "_race_setup", return_value=(path, {
+            "phase": "official", "attempt": 2, "direction": "reverse"})):
+        assert "chiều ngược" in session.race_preview("official", 2)
+        session.start_decision(race=("official", 2, None))
+    argv = session._start.call_args.args[1]
+    assert argv[argv.index("--race-course"):] == [
+        "--race-course", str(path), "--race-phase", "official", "--race-attempt", "2",
+        "--race-direction", "reverse", "--car-rear-m", "0.157"]
+    assert "--kturn" not in argv and "--recover" not in argv
 
 
 def test_creep_speed_follows_the_notebook_slow_speed_down(session):

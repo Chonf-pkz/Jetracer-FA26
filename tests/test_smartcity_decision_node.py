@@ -101,7 +101,7 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(self.sent[-1], (0.0, 0.0))
 
 
-def run_node(arguments, extra_modules=None, subscribe=None, scan_arrives=True):
+def run_node(arguments, extra_modules=None, subscribe=None, scan_arrives=True, ros_options=None):
         """Run main() against a fake ROS; return exit code, topics published and commands sent."""
         published, commands = [], []
         rospy = types.ModuleType("rospy")
@@ -123,6 +123,7 @@ def run_node(arguments, extra_modules=None, subscribe=None, scan_arrives=True):
         rospy.get_time = lambda: 0.0
         rospy.Rate = lambda hz: types.SimpleNamespace(sleep=lambda: None)
         rospy.is_shutdown = lambda: True
+        vars(rospy).update(ros_options or {})
         modules = {"rospy": rospy}
         modules.update(extra_modules or {})
 
@@ -276,6 +277,36 @@ class CentreAndPlanWiringTests(unittest.TestCase):
         self.assertEqual(metas[0]["recovery_params"]["car_rear_m"], 0.22)
         self.assertEqual(metas[0]["recovery_params"]["back_distance_m"], 0.3)
         self.assertEqual(len(metas[0]["recovery_sha256"]), 64)
+
+    def test_race_node_checks_map_and_start_before_enabling_drive(self):
+        from tests.test_smartcity_race import short_course
+
+        tf = types.ModuleType("tf")
+        tf.TransformListener = lambda: object()
+        tf.Exception = type("TfException", (Exception,), {})
+        rosgraph = types.ModuleType("rosgraph")
+        rosgraph.Master = lambda name: types.SimpleNamespace(lookupNode=lambda node: "slam-1")
+        rosgraph.MasterError = type("MasterError", (Exception,), {})
+        options = dict(get_name=lambda: "/smartcity_decision", get_param=lambda name, default: "ros-1",
+                       Duration=lambda seconds: seconds,
+                       Timer=lambda seconds, callback: types.SimpleNamespace(shutdown=lambda: None))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "course.json"
+            path.write_text(json.dumps(short_course()), encoding="utf-8")
+            argv = ["--gap", "--config", self.GAP, "--drive", "--duration", "8", "--race-course", str(path),
+                    "--race-phase", "official", "--race-attempt", "1", "--car-rear-m", "0.157"]
+            modules = {"tf": tf, "rosgraph": rosgraph}
+            with mock.patch.object(decision_node, "live_pose", return_value=(0, 0, 0)):
+                code, published, commands, metas = run_node(argv, modules, ros_options=options)
+                self.assertEqual(code, 0)
+                self.assertIn("/cmd_vel", published)
+                self.assertEqual(metas[0]["race"]["direction"], "forward")
+                self.assertFalse(metas[0]["recover"])
+                self.assertEqual(run_node(argv + ["--recover", "--kturn"], modules, ros_options=options)[0], 1)
+                self.assertEqual(run_node(argv, modules, ros_options=dict(
+                    options, get_param=lambda name, default: "other"))[:3], (1, [], []))
+            with mock.patch.object(decision_node, "live_pose", return_value=(0, 0, 1.57)):
+                self.assertEqual(run_node(argv, modules, ros_options=options)[:3], (1, [], []))
 
     def test_kturn_and_avoid_blocked_go_only_with_recovery_and_are_recorded(self):
         for flag in ("--kturn", "--avoid-blocked"):

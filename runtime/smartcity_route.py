@@ -69,10 +69,11 @@ def is_corner(incoming, outgoing):
 
 
 class RouteFollower(object):
-    def __init__(self, gap, points, get_pose, direction_only=False):
+    def __init__(self, gap, points, get_pose, direction_only=False, corner_lookahead_m=CORNER_LOOKAHEAD_M):
         self.gap, self.points, self.get_pose = gap, points, get_pose
         self.config = gap.config
         self.direction_only = direction_only
+        self.corner_lookahead_m = corner_lookahead_m
         self.index = 1 if direction_only else 0
         self.leg_origin = None
         self.previous = None
@@ -173,7 +174,7 @@ class RouteFollower(object):
             self.detour_side = 0
         next_direction, next_length = self._next_segment()
         approaching_turn = (next_direction is not None and is_corner(direction, next_direction) and
-                            length - along < CORNER_LOOKAHEAD_M)
+                            length - along < self.corner_lookahead_m)
         can_pass = (next_direction is not None and
                     sum(a * b for a, b in zip(direction, next_direction)) >= DETOUR_KEEP_DIRECTION_COS)
         leaving_turn = False
@@ -181,7 +182,7 @@ class RouteFollower(object):
             previous_direction, _ = segment_direction(self.points[self.index - 2], start)
             leaving_turn = is_corner(previous_direction, direction)
         if self.detour_side or approaching_turn:
-            lookahead = max(along, 0) + (CORNER_LOOKAHEAD_M if approaching_turn else DETOUR_LOOKAHEAD_M)
+            lookahead = max(along, 0) + (self.corner_lookahead_m if approaching_turn else DETOUR_LOOKAHEAD_M)
             if (can_pass or approaching_turn) and lookahead > length:
                 extra = min(next_length, lookahead - length)
                 target_x += extra * next_direction[0]

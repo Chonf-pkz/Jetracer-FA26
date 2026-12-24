@@ -44,7 +44,7 @@ JetRacer, autonomous driving, 2D LiDAR, obstacle avoidance, local navigation, RO
 \end{IEEEkeywords}
 
 \section{Introduction}
-The JetRacer Smart City challenge includes traffic cues and obstacle avoidance. Its SENSE task requires navigating static obstacles, obstacles at undisclosed locations, and narrow corridors \cite{rules}. Our local controller selects headings from the current scan, accounting for vehicle width, and logs the sensor input, decision, and command for each event.
+The JetRacer Smart City challenge includes traffic cues and obstacle avoidance. Its SENSE task requires navigating static obstacles, obstacles at undisclosed locations, and narrow corridors. Our local controller selects headings from the current scan, accounting for vehicle width, and logs the sensor input, decision, and command for each event.
 
 The LiDAR evaluation addresses three questions. \textbf{RQ1} asks how evaluating multiple headings changes the distribution of forward, slow, avoid, and stop decisions relative to three fixed corridors on the same sequence of scans. \textbf{RQ2} asks how reliably decisions can be traced to their input scans and how the timing of decisions varies during bag recording. \textbf{RQ3} asks what constraints the observed straight-line stopping distances and turning radii place on speed and gap selection.
 
@@ -52,7 +52,7 @@ The LiDAR evaluation addresses three questions. \textbf{RQ1} asks how evaluating
 
 \section{Related Work}
 \subsection{LiDAR}
-Follow the Gap selects headings based on openings between obstacles \cite{sezer2012}. The Vector Field Histogram identifies low-density directions using a local grid and an angular histogram \cite{borenstein1991}. Our controller evaluates vehicle-width corridors directly against clusters from the current scan, so it retains less spatial state, but objects can disappear from its representation when they stop producing returns. GMapping estimates a trajectory and occupancy grid for route guidance \cite{grisetti2007}. The replay experiment isolates local avoidance by leaving route guidance disabled.
+Follow the Gap selects headings based on openings between obstacles \cite{sezer2012}. The Dynamic Window Approach searches reachable velocity commands and checks whether the robot can stop along each candidate trajectory \cite{fox1997}. Our controller checks vehicle-width corridors against the current scan and uses measured braking distances to limit speed. The corridor check approximates the space needed to turn and can miss obstructions along the actual arc. GMapping estimates a trajectory and occupancy grid for route guidance \cite{grisetti2007}. The replay experiment isolates local avoidance by leaving route guidance disabled.
 
 \subsection{Camera}
 % TODO(camera): Review related work on camera-based perception.
@@ -306,14 +306,11 @@ Replay measures decisions on a shared trajectory. Closed-loop controllers genera
 
 % TODO(camera): Add references in citation order.
 \begin{thebibliography}{00}
-\bibitem{rules}
-Jetson AI Racer Challenge Organizing Committee, \emph{Jetson AI Racer Challenge Rules---Fall 2026}, FPT University, 2026, secs. 8.4 and 8.6--8.8 (in Vietnamese).
-
 \bibitem{sezer2012}
 V. Sezer and M. Gokasan, \textquotedblleft A novel obstacle avoidance algorithm: Follow the gap method,\textquotedblright{} \emph{Robotics and Autonomous Systems}, vol. 60, no. 9, pp. 1123--1134, 2012, doi: \href{https://doi.org/10.1016/j.robot.2012.05.021}{10.1016/j.robot.2012.05.021}.
 
-\bibitem{borenstein1991}
-J. Borenstein and Y. Koren, \textquotedblleft The vector field histogram---fast obstacle avoidance for mobile robots,\textquotedblright{} \emph{IEEE Trans. Robot. Autom.}, vol. 7, no. 3, pp. 278--288, 1991, doi: \href{https://doi.org/10.1109/70.88137}{10.1109/70.88137}.
+\bibitem{fox1997}
+D. Fox, W. Burgard, and S. Thrun, \textquotedblleft The dynamic window approach to collision avoidance,\textquotedblright{} \emph{IEEE Robot. Autom. Mag.}, vol. 4, no. 1, pp. 23--33, Mar. 1997, doi: \href{https://doi.org/10.1109/100.580977}{10.1109/100.580977}.
 
 \bibitem{grisetti2007}
 G. Grisetti, C. Stachniss, and W. Burgard, \textquotedblleft Improved techniques for grid mapping with Rao--Blackwellized particle filters,\textquotedblright{} \emph{IEEE Trans. Robot.}, vol. 23, no. 1, pp. 34--46, 2007, doi: \href{https://doi.org/10.1109/TRO.2006.889486}{10.1109/TRO.2006.889486}.

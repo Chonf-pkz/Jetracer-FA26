@@ -528,6 +528,30 @@ class BackUpRecovery(object):
                 nearest = max(behind, 0.0)
         return nearest
 
+    def reverse_is_clear(self, args, angular):
+        """Require rear scan coverage and clearance for this particular reverse steering command."""
+        angle_min, increment, ranges, range_min, range_max = args
+        config, params = self.config, self.params
+        start = angle_min + math.radians(config["lidar_yaw_deg"])
+        sector_edge = -math.cos(math.radians(30))
+        total, valid = 0, 0
+        for index, value in enumerate(ranges):
+            if math.cos(start + index * increment) <= sector_edge:
+                total += 1
+                valid += range_min <= value <= range_max and not math.isinf(value)
+        if total < 5 or valid * 2 < total or self.rear_free_m(args) < params["rear_margin_m"]:
+            return False
+        if abs(angular) < 1e-6:
+            return True
+        margin = params["rear_margin_m"]
+        half = config["car_half_width_m"]
+        body = (-self.car_rear_m, config["car_front_m"], half)
+        outline = (-self.car_rear_m - margin, config["car_front_m"] + 0.02, half + config["safety_margin_m"])
+        radius = params["kturn_radius_m"] * STEER_SATURATION / angular
+        centre = (config["lidar_x_m"] - params["rear_axle_m"], config["lidar_y_m"] + radius)
+        look = params["rear_stop_m"]
+        return swept_clearance(self._points(args), body, outline, centre, -1.0 / radius, look) >= look
+
     # ----- decisions ----------------------------------------------------------------------------
 
     def _reversing(self, rear_free):
