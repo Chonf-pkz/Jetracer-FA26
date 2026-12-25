@@ -15,7 +15,7 @@ Mở máy để làm tiếp: [bat-dau.md](bat-dau.md).
 | Shared Lab đợt 2 (dùng xe luyện tập, ca tối đa 2 giờ) | 30/11 – 19/12/2026 theo thể lệ; người dùng báo 15/12 là đến 24/12/2026 |
 | Workshop 3: Sensor Fusion và ra quyết định (Smart City) | 09/12/2026 |
 | Hạn nộp Technical Paper (kèm video, mã nguồn, log vận hành) | 20/12/2026 23:59 |
-| **Chung kết Smart City, Oral Defense, trao giải** | **27/12/2026** |
+| **Chung kết Smart City, Oral Defense, trao giải** | **26/12/2026** (người dùng báo 25/12; thể lệ ghi 27/12) |
 
 Thể lệ này chỉ là văn bản khung. Quy định chi tiết (công thức điểm, lỗi trừ điểm, checkpoint, giới hạn thời gian, kịch bản, định dạng log, danh mục tham số được chỉnh) nằm trong **Technical Guideline của Vòng chung kết**. **Người dùng chưa có tài liệu đó** tại thời điểm viết. Đây là thông tin quan trọng nhất còn thiếu.
 
@@ -28,6 +28,8 @@ Thể lệ này chỉ là văn bản khung. Quy định chi tiết (công thức
 | 1 – SEE | 35 | Camera | Bám làn và đúng thứ tự điểm dừng 12; biển báo 13 (STOP, giới hạn tốc độ, rẽ trái, rẽ phải, đi thẳng, cấm đi ngược chiều, người đi bộ); đèn tín hiệu 6; dừng đúng vạch 4. Vượt đèn đỏ hủy toàn bộ lượt chạy. |
 | 2 – SENSE | 35 | LiDAR | Vật cản tĩnh công bố trước 8; nhiều vật cản đồng thời 8; vật cản vị trí không công bố trước 9; khu thiếu sáng, hành lang hẹp 5; vật cản thấp dưới mặt phẳng quét LiDAR 5. |
 | 3 – DECIDE | 30 | Camera và LiDAR (bắt buộc cả hai) | Nút giao xung đột (biển bắt rẽ trái nhưng làn trái bị chặn hoàn toàn) 15; dừng đỗ tại ô quy định 15. |
+
+**Thay đổi luật, Huy báo ngày 25/12/2026:** BTC bỏ yêu cầu đi trong làn phải, kể cả trên đường có vạch vàng. Xe được chạy giữa đường và lấn vạch vàng. Chưa có văn bản của BTC trong repo.
 
 Điều kiện đỗ: toàn bộ thân xe trong vạch, dừng hẳn ≥ 3 giây, sai số so với tâm ô ≤ 10 cm, lệch hướng ≤ 15°, số lần chỉnh hướng ≤ 3. Chỉ làm Bài 1 và 2 thì tối đa 70/100.
 
@@ -122,6 +124,8 @@ Cách chạy: `docs/bat-dau.md`. Bằng chứng: `benchmark/smartcity-f1/jetrace
 - **Trực tiếp từ F2:** bảng `/f3` đọc lưới LiDAR và TF `map → base_footprint` qua cùng tunnel SSH của F2. Tách trạng thái lưới cũ, mất TF và mất kết nối. Giữ lưới cuối khi gián đoạn và ẩn dấu xe nếu mất TF hoặc kết nối. Mã phiên ROS và tiến trình SLAM ngăn dùng vị trí mới với bản đồ phiên trước.
 - **Chờ xe:** đối chiếu hướng và vị trí giữa F2/F3 trên sa bàn, thử mất kết nối và khởi động lại ROS. [Cách dùng và checklist F3](smartcity-f3.md)
 
+**Bài 3 trên mô phỏng 3D (25/12, chỉ kiểm thử giả lập):** `camera_only/sim/decide.py` có LiDAR, vách và vật cản, camera khớp số đo xe 5; `runtime/jet5_decide.py` ghép LiDAR lái với camera đọc đèn. Kết quả, lý do mô phỏng cũ lệch thực tế và số còn giả định: [bai3-mo-phong.md](bai3-mo-phong.md). Chương trình cho xe là `tools/decide_drive.py` (không ROS), **chưa chạy trên xe**: [bai3-chay-xe.md](bai3-chay-xe.md). Người dùng xác nhận sa bàn Bài 3 có vách.
+
 ### F4 — Mô phỏng hình học xe (chưa bắt đầu)
 
 Mô hình xe đạp động học, đổi chiều dài/rộng/chiều dài cơ sở/góc lái tối đa, kiểm tra va chạm và ôm cua. Mô phỏng camera/LiDAR, học liên tục và reinforcement learning là phạm vi "phiên bản sau", khó kịp tiến độ.
@@ -177,7 +181,7 @@ Mục này mới hơn các dòng ở trên; nếu mâu thuẫn thì theo mục n
 3. Ghi ảnh nén thay cho ảnh thô có được chấp nhận không?
 4. BTC có cấp launch/package riêng cho ngày thi, hay vẫn dùng `jetracer_ros` hiện tại?
 5. Khi chạy thật trên sàn sẽ lái bằng gì? (Mới thử bằng `rostopic pub`; xe không có `teleop_twist_keyboard`.)
-6. Xe thi ngày 27/12 là xe nào, cấu hình có đúng như `jetracer-5`?
+6. Xe thi ngày 26/12 là xe nào, cấu hình có đúng như `jetracer-5`?
 7. Còn bao nhiêu ca Shared Lab đến 24/12?
 8. Kích thước thật của sa bàn và vị trí các yếu tố riêng của Bài 3.
 

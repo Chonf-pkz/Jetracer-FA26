@@ -6,7 +6,7 @@ Viết tối 15/12 cho người (hoặc phiên làm việc AI) tiếp tục ngà
 
 ## 1. Tình hình trong 8 dòng
 
-- **Cuộc thi:** Smart City, chung kết **27/12/2026**. Technical Paper hạn **20/12 23:59**. Shared Lab (dùng xe luyện tập, sa bàn thật) đến **24/12** theo người dùng báo 15/12 (thể lệ ghi 19/12, hỏi lại BTC nếu cần).
+- **Cuộc thi:** Smart City, chung kết **26/12/2026** (người dùng báo 25/12; thể lệ ghi 27/12). Technical Paper hạn **20/12 23:59**. Shared Lab (dùng xe luyện tập, sa bàn thật) đến **24/12** theo người dùng báo 15/12 (thể lệ ghi 19/12, hỏi lại BTC nếu cần).
 - **Xe:** `jetracer-5`, Jetson Nano, ROS 1 Melodic. Chỉ **một** sa bàn vật lý, ở lab. Ngày thi BTC tự đặt biển báo và vật cản, mã nguồn bị niêm phong.
 - **Đang làm:** F1 (ghi log vận hành thể hiện camera và LiDAR liên tục, đi vào khối ra quyết định, khớp hành vi xe, mục 8.6e của thể lệ) và tăng tốc độ xe (thi có tính thời gian).
 - **Xe hiện tự lái được** bằng `tools/decision_node.py --gap --drive`: chỉ dùng LiDAR, đi thẳng, né vật cản, dừng khi quá gần. **Chưa** bám làn, **chưa** rẽ theo ý ở ngã tư, **chưa** lùi, camera **chưa** vào quyết định.

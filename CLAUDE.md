@@ -4,7 +4,7 @@
 
 Tóm tắt bắt buộc:
 - Trả lời bằng tiếng Việt. Ghi rõ phần "đã xác minh trên xe" khác với "kiểm thử giả lập" và "chưa xác minh".
-- Chung kết Smart City ngày 27/12/2026; Technical Paper hạn 20/12/2026 23:59; Shared Lab đến 24/12/2026 (người dùng báo 15/12; thể lệ ghi 19/12).
+- Chung kết Smart City ngày 26/12/2026 (người dùng báo 25/12; thể lệ ghi 27/12); Technical Paper hạn 20/12/2026 23:59; Shared Lab đến 24/12/2026 (người dùng báo 15/12; thể lệ ghi 19/12).
 - Chỉ một sa bàn vật lý. BTC bố trí biển báo và vật cản trong ngày thi. Mã nguồn và trọng số bị niêm phong khi thi.
 - Log vận hành phải thể hiện camera và LiDAR liên tục, đi vào khối ra quyết định, và khớp hành vi xe (mục 8.6e của thể lệ). Định dạng chi tiết nằm trong Technical Guideline mà người dùng chưa có.
 - Xe (jetracer-5) chạy ROS 1 Melodic đã đo. Xe có `python3` 3.6.9 và `python` 2.7.17 (đo ngày 13/12). Chạy lệnh ROS trên Jetson, không chạy trên laptop Windows.

@@ -316,3 +316,61 @@ Mỗi nấc: chạy cùng một đoạn sa bàn, cùng cảnh, 60 s. Chỉ lên 
 **Cấu hình mới (`--kturn`):** lùi thẳng 0,6 m ở lần kẹt đầu, không cấm; lần thứ hai cấm hướng ±25° 12 s và quay đầu nhiều nhịp. Mô phỏng: khe hẹp (7 vị trí) 20 đến 37 s, không ca nào thất bại; ngõ cụt 37 s (cấm ngay lần đầu thì 30 s nhưng bẫy xe ở cảnh cửa). Cũng sửa một chỗ viết sai ở mục trên: `kturn_after` 1 nghĩa là lần kẹt đầu vẫn lùi thẳng, quay đầu từ lần thứ hai (bản chạy được trên xe sáng 19/12 cũng như vậy: backup rồi 3 nhịp quay).
 
 **Chưa xác minh:** cấu hình mới trên xe; kích thước cửa trong ảnh của người chạy (chưa đo); lùi 0,6 m ở xe thật (đo ở 0,15 m/s, biên 0,10 m phía sau dựa vào LiDAR đặt ngược).
+
+## 25/12/2026: JetRacer 5 chạy theo biển bằng camera, bản LIVE_JET5_SIGNS_10
+
+**Chạy trên xe (`records (7).zip`, tên lượt theo giờ xe `20261224_1852` đến `1855`, ứng với khoảng 09:52 đến 09:56 ngày 25/12 trên laptop):** 6 lượt AUTO và 13 nhịp lùi, ga AUTO không quá 0,12.
+
+- `185244` dừng `corner_lost`, `185325` dừng `turn_exit_blocked`, `185542` dừng `red_zone`. Ba lượt còn lại không ghi lý do dừng.
+- Cả năm lần rẽ đều tăng lệnh lái lên trên 0,75 trong 0,24 đến 0,38 s.
+- Người chạy báo xe cắt góc trong và va vào góc. Log camera trước không cho biết lượt nào.
+
+Phân tích, thứ tự việc tiếp theo và giới hạn của log: [bàn giao V10](jet5-v10/README.md).
+
+**Video ngoài của các bản trước V10 (11 tệp, lưu 08:16 đến 09:37 ngày 25/12):** theo giờ, video ứng với V6 đến V9. Xe chạm mép trắng ở nhiều góc đảo, luôn ở phía trong cua hoặc phía đảo bên phải. Khoảng một nửa số lần là khi xe chỉ bám đường. Chưa có video ngoài của V10. Danh sách: [video chạm vạch](jet5-v10/video-cham-vach.md).
+
+## 25/12/2026: JetRacer 5, bản LIVE_JET5_SIGNS_11
+
+**Chạy trên xe (`records (8).zip`, tên lượt theo giờ xe `20261224_2018` đến `2022`):** 10 lượt.
+
+- Đèn đỏ: `201958` khóa ga từ giây 8,9 đến 19,1 rồi đi khi xanh; `202036` khóa từ giây 0,7 đến 13,0.
+- Rẽ: `201811` rẽ xong. `201926`, `201958`, `202121` đang rẽ thì log dừng.
+- Không rẽ được theo biển: `201849`, `202036`, `202226`. `202201` gặp biển cấm đi thẳng nhưng không rẽ phải.
+- `201910` và `202105` ngắn, chỉ bám đường.
+- Người chạy báo: có lượt ở góc cua phải ngắt vì xe chạm vạch. Log không cho biết bánh nào chạm.
+
+**Tính từ ảnh (không phải nhìn thấy bánh):** V11 vào cua sớm khoảng 20 cm. Chi tiết và bản sửa: [hướng dẫn V12](jet5-v12/README.md). V12 chưa chạy trên xe.
+
+## 25/12/2026: xe `nano-4gb-jp451` (192.168.137.188, không ROS), `tools/lidar_drive.py`
+
+**Chạy trên xe (log trên xe `decision_noros_20261224T215700.jsonl`, giờ xe; lệnh `--drive --speed 0.8 --duration 60`):** 504 vòng quét trong 65 s (7,8 Hz).
+
+- Lần đầu xe này tự lái bằng LiDAR. Lệnh tốc độ không vượt 0,30 m/s dù đặt 0,8; khoảng cách phía trước giảm khoảng 0,28 m mỗi giây khi lệnh là 0,30.
+- Xe bám sát tường phải (LiDAR đo 0,15 đến 0,2 m), dừng `obstacle_too_close` hai lần. Lần cuối đứng yên đến hết giờ vì bản này chưa có lùi.
+- Người chạy báo: vào ngõ cụt có tấm chắn thì xe không lùi (có ảnh sa bàn). Không ghi nhận có va chạm hay không.
+
+**Bản thi (tối 25/12) chỉ mới mô phỏng, chưa chạy trên xe.** Chạy `tools/lidar_drive.py` trong mô phỏng 7×3 m của `camera_only/sim` với tấm chắn (0 đến 4) và hộp (2 đến 5) đặt ngẫu nhiên, 60 s mỗi lượt, 30 cách đặt không dùng khi chỉnh tham số:
+
+| Bản, tốc độ đặt | Va chạm | Kẹt | Tốc độ trung bình |
+|---|---|---|---|
+| Trước, 0,8 | 0/30 | 0/30 | 0,253 m/s |
+| Bản thi, 0,8 | 0/30 | 0/30 | 0,335 m/s |
+| Bản thi, 0,5 | 0/30 | 0/30 | 0,287 m/s |
+| Bản thi, 0,8, xe mô phỏng phản ứng chậm hơn | 1/30 (đang lùi, 0,03 m/s) | 0/30 | 0,348 m/s |
+
+Ở bộ cách đặt khác dùng để chỉnh, bản trước kẹt 4/28 lượt, bản thi 0/28. Tường, hộp và xe đều là mô hình.
+
+**Đường ROS (`tools/lidar_drive_ros.py`, tối 25/12) cũng chỉ mới mô phỏng**, 45 s mỗi lượt, cách đặt khác nữa: đặt 0,8 chạm 0/24, kẹt 1/24, trung bình 0,279 m/s. Khi giả định xe tính chậm 0,15 s và phản ứng chậm: chạm 3/78 (0,5 và 0,8 gộp lại). Python 2.7 và ROS thật chưa thử.
+
+**Thử với xe mô phỏng tệ hơn (25/12, đặt 0,5; giả lập):** thoát ngõ cụt trong 60 s (16 lượt) và chạm khi né vật (20 lượt, 45 s):
+
+| Xe | Thoát | Chạm khi né |
+|---|---|---|
+| Như mô phỏng | 16/16 | 0/20 |
+| Lái lệch 3° | 13/16 | 0/20 |
+| LiDAR gá lệch 3° | 15/16 | 0/20 |
+| Lùi chỉ đạt 60% tốc độ | 11/16 | 0/20 |
+| Bán kính quay 0,52 m | 15/16 (1 chạm) | 0/20 |
+| Lệnh dưới 0,16 m/s không nhúc nhích | 11/16 | 0/20 (2 kẹt) |
+| Gộp mức vừa (lệch 2°, lùi 75%, 0,48 m, trễ thêm 0,05 s, mất 35% tia) | 14/16 | 0/20 |
+| Gộp mức nặng (lệch 4°, lùi 60%, 0,52 m, trễ thêm 0,12 s, mất 45% tia) | 1/16 (9 chạm) | 14/20 |
