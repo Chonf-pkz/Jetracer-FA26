@@ -41,6 +41,7 @@ from runtime.obstacle_avoidance import Avoider, load_config  # noqa: E402
 from runtime.recovery import BackUpRecovery  # noqa: E402
 from runtime.smartcity_planner import GraphRefresher, PlannedRouteFollower  # noqa: E402
 from runtime.smartcity_lap import ReturnToStart  # noqa: E402
+from runtime.smartcity_race import DIRECTIONS, RaceFollower, setup_race  # noqa: E402
 from runtime.smartcity_route import RouteFollower, WAYPOINT_RADIUS_M, live_pose, load_route  # noqa: E402
 from runtime.smartcity_saved_map import compose, load_registration, load_saved_map  # noqa: E402
 from runtime.smartcity_speed import MAX_TRIAL_SPEED_MPS, is_braking_test_config, validate_trial_speeds  # noqa: E402
@@ -142,6 +143,18 @@ def check_route_start(route, rospy, attempts=1):
     raise ValueError("route_pose_unavailable: no recent map pose")
 
 
+def check_race_start(race, rospy, attempts=1):
+    for attempt in range(attempts):
+        pose = race.get_pose()
+        if pose is not None:
+            if race.course.departure(pose, race.blocked) is None:
+                raise ValueError("race_no_legal_lap: check the starting position, heading and open course arcs")
+            return
+        if attempt + 1 < attempts:
+            rospy.sleep(0.1)
+    raise ValueError("race_pose_unavailable: no recent pose in the course map session")
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--gap", action="store_true",
@@ -155,6 +168,11 @@ def parse_args(argv):
                              "centre line, the junction turns from --turns, slowing before corners")
     parser.add_argument("--return-to-start", action="store_true",
                         help="with --auto-route: stop after leaving and returning to the starting pose")
+    parser.add_argument("--race-course", help="directed course JSON in the current F2 map frame")
+    parser.add_argument("--race-phase", choices=("practice", "official"))
+    parser.add_argument("--race-attempt", type=int, choices=(1, 2, 3))
+    parser.add_argument("--race-direction", choices=DIRECTIONS,
+                        help="official laps 1 and 2 are forward and reverse; lap 3 defaults to the faster completed direction")
     parser.add_argument("--turns", default="",
                         help="with --auto-route: turns for the next junctions, e.g. left,straight,right")
     parser.add_argument("--default-turn", default="straight", choices=("left", "straight", "right"),
@@ -223,13 +241,13 @@ def main(argv=None):
               file=sys.stderr)
         return 1
     needs_gap = (args.adaptive_speed or args.center or args.auto_route or args.recover or args.route_file or args.saved_map or
-                 args.braking_profile)
+                 args.braking_profile or args.race_course)
     if needs_gap and not args.gap:
         print("Refused: F2 route, centering and adaptive speed options require --gap.", file=sys.stderr)
         return 1
     if args.braking_test:
         others = (args.adaptive_speed or args.center or args.auto_route or args.recover or args.route_file or
-                  args.saved_map or args.braking_profile or args.route_direction)
+                  args.saved_map or args.braking_profile or args.route_direction or args.race_course)
         if not (args.gap and args.drive) or others:
             print("Refused: --braking-test needs --gap and --drive and no route, centering, recovery, adaptive "
                   "speed or braking-profile option.", file=sys.stderr)
@@ -240,8 +258,8 @@ def main(argv=None):
     if args.recover and not args.car_rear_m:
         print("Refused: --recover needs --car-rear-m (measure LiDAR centre to rear end with a ruler).", file=sys.stderr)
         return 1
-    if args.car_rear_m and not args.recover:
-        print("Refused: --car-rear-m only goes with --recover.", file=sys.stderr)
+    if args.car_rear_m is not None and not (args.recover or args.race_course):
+        print("Refused: --car-rear-m only goes with --recover or --race-course.", file=sys.stderr)
         return 1
     if (args.kturn or args.avoid_blocked) and not args.recover:
         print("Refused: --kturn and --avoid-blocked only go with --recover.", file=sys.stderr)
@@ -256,6 +274,15 @@ def main(argv=None):
     if args.return_to_start and not args.auto_route:
         print("Refused: --return-to-start requires --auto-route.", file=sys.stderr)
         return 1
+    if args.race_course:
+        if (args.auto_route or args.route_file or args.saved_map or args.recover or
+                args.race_phase is None or args.race_attempt is None or args.car_rear_m is None):
+            print("Refused: a race course needs --race-phase, --race-attempt and --car-rear-m, and supplies its "
+                  "own routing and reverse recovery.", file=sys.stderr)
+            return 1
+    elif args.race_phase or args.race_attempt or args.race_direction:
+        print("Refused: race options require --race-course.", file=sys.stderr)
+        return 1
     if args.route_direction and not (args.route_file or args.saved_map):
         print("Refused: --route-direction requires a live or saved route.", file=sys.stderr)
         return 1
@@ -267,6 +294,8 @@ def main(argv=None):
     logic = "gap_follow" if args.gap else "obstacle_avoidance"
     args.config = args.config or _default_config("smartcity_gap.json" if args.gap else "smartcity_avoidance.json")
     route = None
+    race = None
+    race_meta = None
     braking_profile = None
     high_speed_trial = False
     centering_params = None
@@ -328,6 +357,41 @@ def main(argv=None):
                 lap = ReturnToStart(avoider, get_pose)
                 avoider = lap
             print("Road graph: {} (built in {:.2f} s)".format(graph_source.graph.summary(), graph_source.build_s))
+        if args.race_course:
+            import rosgraph
+            import tf
+            course, race_meta = setup_race(args.race_course, args.log_dir, args.race_phase,
+                                          args.race_attempt, args.race_direction)
+            master = rosgraph.Master(rospy.get_name())
+
+            def course_session():
+                try:
+                    return [rospy.get_param("/run_id", ""), master.lookupNode("/slam_gmapping")]
+                except (rosgraph.MasterError, socket.error):
+                    return None
+
+            if course_session() != race_meta["session"]:
+                raise ValueError("race_course_session_mismatch: course belongs to a different SLAM session")
+            listener = tf.TransformListener()
+            current_session = [True]
+
+            def verify_course_session(_event):
+                current_session[0] = current_session[0] and course_session() == race_meta["session"]
+
+            monitor = rospy.Timer(rospy.Duration(0.5), verify_course_session)
+            rospy.on_shutdown(monitor.shutdown)
+
+            def get_race_pose():
+                try:
+                    return live_pose(listener, rospy) if current_session[0] else None
+                except tf.Exception:
+                    return None
+
+            race = RaceFollower(avoider, course, get_race_pose, args.car_rear_m,
+                                race_meta["learned_blocked"], race_meta["learned_caution"])
+            race_meta["car_rear_m"] = race.reverse.car_rear_m
+            check_race_start(race, rospy, attempts=30)
+            avoider = race
         if args.route_file or args.saved_map:
             import rosgraph
             import tf
@@ -394,6 +458,8 @@ def main(argv=None):
         "adaptive_speed": args.adaptive_speed,
         "auto_route": args.auto_route,
         "return_to_start": args.return_to_start,
+        "race": race_meta,
+        "race_sha256": _sha256(os.path.join(ROOT, "runtime", "smartcity_race.py")) if race_meta else None,
         "lap_sha256": _sha256(os.path.join(ROOT, "runtime", "smartcity_lap.py")) if args.return_to_start else None,
         "turns": turns, "default_turn": args.default_turn,
         "planner_params": planner_params,
@@ -441,6 +507,8 @@ def main(argv=None):
                 rospy.sleep(1.0)
             if route is not None:
                 check_route_start(route, rospy)
+            if race is not None:
+                check_race_start(race, rospy)
         except ValueError as exc:
             log.close()
             print("Refused: {}".format(exc), file=sys.stderr)
@@ -455,6 +523,8 @@ def main(argv=None):
     if recovery_params:  # which recovery is really running (the code on the car can be older than the laptop's)
         print("Recovery: back {back_distance_m} m, turn round from try {kturn_after} (0 = never), ban {ban_s} s after "
               "try {ban_after}, {max_attempts} tries".format(**recovery_params))
+    if race_meta is not None:
+        print("Race {phase} lap {attempt}: {direction}; learned blocked arcs: {learned_blocked}".format(**race_meta))
     if args.drive:
         print("DRIVE mode: sending commands for {:.0f} s. Log: {}".format(args.duration, log_path))
     else:
@@ -465,6 +535,8 @@ def main(argv=None):
             if lap is not None and lap.completed:
                 break
             if route is not None and route.failed:
+                break
+            if race is not None and (race.completed or race.failed):
                 break
             if args.duration and rospy.get_time() - began >= args.duration:
                 break

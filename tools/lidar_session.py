@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import urlopen
 
+from runtime.smartcity_race import setup_race
 from runtime.smartcity_speed import MAX_TRIAL_SPEED_MPS, MAX_UNCALIBRATED_SPEED_MPS, validate_trial_speeds
 
 
@@ -15,7 +16,7 @@ SCAN_TOPIC = "/scan"
 IMAGE_TOPIC = "/csi_cam_0/image_raw"
 MAX_NOTEBOOK_SPEED_MPS = MAX_TRIAL_SPEED_MPS
 # LiDAR centre to the car's tail, measured 2026-12-17 with tools/measure_clearance.py (tail against a wall,
-# 0.157 m, one reading, next to the LiDAR's 0.15 m minimum range). Used only by the back-up recovery.
+# 0.157 m, one reading, next to the LiDAR's 0.15 m minimum range).
 MEASURED_CAR_REAR_M = 0.157
 STACK_NODES = {"/rplidarNode", "/jetracer", "/csi_cam_0", "/slam_gmapping",
                "/odom_ekf_node", "/robot_pose_ekf", "/base_footprint_to_imu",
@@ -30,9 +31,11 @@ class LidarSession:
     def __init__(self, root, workspace):
         self.root = Path(root).resolve()
         self.setup = Path(workspace).expanduser() / "devel" / "setup.bash"
-        self.node = self.root / "tools" / "decision_node.py"
+        # On the Jetson the F2 files are copied flat into smartcity-f2/.
+        # A leftover tools/ directory from an older checkout must not shadow them.
+        self.node = self.root / "decision_node.py"
         if not self.node.is_file():
-            self.node = self.root / "decision_node.py"
+            self.node = self.root / "tools" / "decision_node.py"
         for path in (self.setup, self.node):
             if not path.is_file():
                 raise RuntimeError("Thiếu file {}".format(path))
@@ -180,12 +183,28 @@ class LidarSession:
                                               else "chưa có dữ liệu", topic))
         return "\n".join(messages)
 
+    def _race_setup(self, phase, attempt, direction=None):
+        log_dir = self.root / "logs"
+        path = log_dir / "race_course.json"
+        if not path.is_file():
+            raise RuntimeError("Thiếu sơ đồ chiều đường {}".format(path))
+        _, metadata = setup_race(str(path), str(log_dir), phase, attempt, direction)
+        return path, metadata
+
+    def race_preview(self, phase, attempt, direction=None):
+        _, metadata = self._race_setup(phase, attempt, direction)
+        label = "xuôi" if metadata["direction"] == "forward" else "ngược"
+        return "Lượt {} chạy chiều {}. Đặt đầu xe theo chiều này ở vạch xuất phát.".format(attempt, label)
+
     def start_decision(self, drive=False, duration=8, speeds=None, adaptive_speed=False,
-                       route=False, saved_route=False, recover=False, auto_route=False):
+                       route=False, saved_route=False, recover=False, auto_route=False, race=None):
         if not isinstance(duration, int) or not 1 <= duration <= 300:
             raise ValueError("Thời lượng phải là số nguyên từ 1 đến 300 giây.")
         if auto_route and (route or saved_route):
             raise ValueError("Chỉ chọn một chế độ tuyến: tự lập từ LiDAR hoặc tuyến đã vẽ.")
+        if race and (route or saved_route or recover or auto_route):
+            raise ValueError("Chế độ thi dùng sơ đồ và cơ chế lùi riêng.")
+        race_setup = self._race_setup(*race) if race else None
         braking_path = None
         config = None
         if speeds is not None:
@@ -216,12 +235,17 @@ class LidarSession:
         argv = ["/usr/bin/python", str(self.node), "--gap", "--duration", str(duration)]
         if auto_route:
             argv.extend(["--center", "--auto-route", "--default-turn", "straight", "--return-to-start"])
+        if race_setup:
+            path, metadata = race_setup
+            argv.extend(["--race-course", str(path), "--race-phase", metadata["phase"],
+                         "--race-attempt", str(metadata["attempt"]), "--race-direction", metadata["direction"],
+                         "--car-rear-m", str(MEASURED_CAR_REAR_M)])
         if adaptive_speed:
             argv.append("--adaptive-speed")
         if braking_path is not None:
             argv.extend(["--braking-profile", str(braking_path)])
-        if recover:  # --kturn: back up and ban the failed direction twice, then turn round (runtime/recovery.py)
-            argv.extend(["--recover", "--car-rear-m", str(MEASURED_CAR_REAR_M), "--kturn"])
+        if recover:
+            argv.extend(["--recover", "--car-rear-m", str(MEASURED_CAR_REAR_M)])
         if saved_route:
             saved_map = self.root / "logs" / "f2_saved_map.json"
             registration = self.root / "logs" / "f2_registration.json"

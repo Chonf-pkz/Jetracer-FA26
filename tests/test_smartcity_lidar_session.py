@@ -27,6 +27,24 @@ def test_started_stack_uses_only_slam_once(session):
     session._start.assert_called_once_with("slam", ["roslaunch", "jetracer", "slam.launch"])
 
 
+def test_flat_jetson_deployment_takes_priority_over_old_tools_directory(tmp_path):
+    from tools.lidar_session import LidarSession
+
+    (tmp_path / "decision_node.py").touch()
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "decision_node.py").touch()
+    workspace = tmp_path / "catkin_ws"
+    (workspace / "devel").mkdir(parents=True)
+    (workspace / "devel" / "setup.bash").touch()
+
+    session = LidarSession(tmp_path, workspace)
+    assert session.node == tmp_path / "decision_node.py"
+
+    notebook = json.loads((Path(__file__).resolve().parents[1] / "smartcity_f2.ipynb").read_text(encoding="utf-8"))
+    source = "".join(line for cell in notebook["cells"] for line in cell.get("source", []))
+    assert 'tools_dir = root if (root / "lidar_session.py").is_file() else root / "tools"' in source
+
+
 def test_reuses_running_stack_and_refuses_partial_stack_with_camera(session):
     session._query.return_value = "/rosout\n/csi_cam_0\n/rplidarNode\n/jetracer\n"
     assert session.start_ros() == "existing"
@@ -201,8 +219,24 @@ def test_recover_adds_the_measured_tail_distance_and_is_off_by_default(session):
     argv = session._start.call_args.args[1]
     assert argv[argv.index("--recover"):argv.index("--recover") + 3] == [
         "--recover", "--car-rear-m", str(lidar_session.MEASURED_CAR_REAR_M)]
-    assert "--kturn" in argv  # the notebook box now also turns round and avoids the failed direction
+    assert "--kturn" not in argv
     assert lidar_session.MEASURED_CAR_REAR_M == 0.157
+
+
+def test_race_notebook_launches_directed_reverse_lap_without_legacy_recovery(session):
+    from unittest.mock import patch
+
+    session._query.return_value = "stamp:\n  secs: 42"
+    path = session.root / "logs" / "race_course.json"
+    with patch.object(session, "_race_setup", return_value=(path, {
+            "phase": "official", "attempt": 2, "direction": "reverse"})):
+        assert "chiều ngược" in session.race_preview("official", 2)
+        session.start_decision(race=("official", 2, None))
+    argv = session._start.call_args.args[1]
+    assert argv[argv.index("--race-course"):] == [
+        "--race-course", str(path), "--race-phase", "official", "--race-attempt", "2",
+        "--race-direction", "reverse", "--car-rear-m", "0.157"]
+    assert "--kturn" not in argv and "--recover" not in argv
 
 
 def test_creep_speed_follows_the_notebook_slow_speed_down(session):

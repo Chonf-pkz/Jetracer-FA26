@@ -9,10 +9,11 @@ Khi xe có kết nối, đồng bộ bản F2 từ PowerShell ở thư mục g�
 ```powershell
 ssh jetson@jetracer-5 "mkdir -p ~/Dekisugi/smartcity-f2/runtime ~/Dekisugi/smartcity-f2/logs"
 scp smartcity_f2.ipynb tools/lidar_session.py tools/decision_node.py tools/f2_dashboard.py tools/f2_map.html tools/f2_recorded_map.json tools/record_run.py configs/smartcity_record_f2.json configs/smartcity_record_sense.json jetson@jetracer-5:~/Dekisugi/smartcity-f2/
-scp runtime/__init__.py runtime/decision_log.py runtime/obstacle_avoidance.py runtime/gap_follow.py runtime/lidar_centering.py runtime/road_graph.py runtime/smartcity_planner.py runtime/smartcity_lap.py runtime/smartcity_route.py runtime/smartcity_speed.py runtime/smartcity_saved_map.py jetson@jetracer-5:~/Dekisugi/smartcity-f2/runtime/
+scp runtime/__init__.py runtime/decision_log.py runtime/obstacle_avoidance.py runtime/gap_follow.py runtime/lidar_centering.py runtime/road_graph.py runtime/smartcity_planner.py runtime/smartcity_lap.py runtime/smartcity_race.py runtime/smartcity_route.py runtime/smartcity_speed.py runtime/smartcity_saved_map.py runtime/recovery.py jetson@jetracer-5:~/Dekisugi/smartcity-f2/runtime/
 ```
 
 Nếu dashboard cũ đang chạy, dừng phiên do notebook cũ mở rồi khởi động lại bằng bản F2 mới để nạp giao diện và mã ROS đã cập nhật.
+Nếu bảng báo thiếu `tools/f2_dashboard.py` dù file `f2_dashboard.py` đã chép vào `smartcity-f2/`, chép lại `smartcity_f2.ipynb` và `lidar_session.py` từ bản này, rồi **Restart Kernel** và chạy lại cell notebook. Bản cũ ưu tiên nhầm thư mục `tools/` còn sót trên xe.
 
 Từ PowerShell trên PC, mở chuyển tiếp cổng và giữ cửa sổ đó trong lúc dùng bảng.
 
@@ -35,6 +36,37 @@ Xe bắt đầu đoạn đầu từ vị trí hiện tại, lấy hướng và �
 Khi chưa biết trước bố trí sa bàn, chọn **Tự lập đường LiDAR (ưu tiên thẳng)** trong notebook và bỏ chọn hai chế độ tuyến đã vẽ. Node dựng đồ thị đường tim từ `/map` đang cập nhật, ưu tiên nhánh thẳng tại ngã tư, giảm tốc trước cua và dùng LiDAR trực tiếp để né vật. Khi bản đồ còn thiếu, nó tạm dùng bộ chọn khe LiDAR; log ghi `route_mode=base_no_graph`, `base_map_ends` hoặc `planned`. Khi xe đã rời điểm xuất phát ít nhất 0,70 m, đi tích lũy ít nhất 5 m rồi quay lại trong bán kính 0,30 m với hướng lệch không quá 45° trong ba scan liên tiếp, node ghi `lap_complete` và dừng. Đây là điều kiện kết thúc theo pose SLAM, cần đối chiếu với vạch thật ngày thử. Chạy **Chạy quan sát** trước lượt lái thật.
 
 Để ghi lượt thử Bài 2, chạy `python3 record_run.py --preset smartcity_record_sense.json --label sense --duration 240` trên Jetson trước khi bấm **Tự lái**. Preset này ghi `/scan`, `/map`, `/tf`, `/odom`, `/cmd_vel` và `/smartcity/decision`, không ghi camera. Nếu quy định yêu cầu camera phải tắt hẳn, kiểm tra và dừng node camera riêng trên xe trước lượt chạy; preset chỉ quyết định dữ liệu nào được ghi.
+
+## Chế độ thi theo sơ đồ chiều đường
+
+Lưu `logs/race_course.json` trong thư mục F2 trên Jetson trước lượt thử đầu tiên. Lấy `run_id` và `map_source` từ một tuyến F2 vừa lưu trên bản đồ trực tiếp. Dùng tọa độ mét của vạch xuất phát, tim đường và các ngã rẽ trên cùng bản đồ. Giữ phiên SLAM và sơ đồ này trong cả sáu lượt để vị trí và dữ liệu học dùng chung hệ tọa độ.
+
+Ví dụ tối giản của một vòng bốn góc. Thay tọa độ, ID phiên và sơ đồ bằng số đo của sa bàn.
+
+```json
+{
+  "schema_version": 1,
+  "frame": "map",
+  "run_id": "run_id từ F2",
+  "map_source": "map_source từ F2",
+  "start": "S",
+  "nodes": {"S": [0, 0], "A": [2, 0], "B": [2, 2], "C": [0, 2]},
+  "edges": [
+    {"id": "sa", "from": "S", "to": "A", "forward": "along", "reverse": "against"},
+    {"id": "ab", "from": "A", "to": "B", "forward": "along", "reverse": "against"},
+    {"id": "bc", "from": "B", "to": "C", "forward": "along", "reverse": "against"},
+    {"id": "cs", "from": "C", "to": "S", "forward": "along", "reverse": "against"}
+  ]
+}
+```
+
+Mỗi đoạn có hướng riêng cho lượt xuôi và lượt ngược. `along` cho phép đi từ `from` tới `to`, `against` cho phép chiều ngược lại, `both` cho phép cả hai, `closed` đóng đoạn. Có thể thêm `"via": [[x1, y1], [x2, y2]]` cho đoạn cong. Đặt vạch xuất phát làm một nút và chia tim đường tại các ngã rẽ. Xe được kiểm tra vị trí và hướng ở vạch trước khi chạy.
+
+1. Bật **Chế độ thi theo sơ đồ chiều đường**. Chọn **Chạy thử**, lượt 1, 2, rồi 3. Chế độ **Tự chọn** mặc định lần lượt xuôi, ngược, xuôi trong giai đoạn này. Bấm **Xem chiều chạy**, đặt và hướng lại xe ở vạch trước mỗi lượt.
+2. Chọn **Chính thức**. Lượt 1 chạy xuôi và lượt 2 chạy ngược. Với lượt 3, **Tự chọn** lấy thời gian hoàn thành tốt nhất trong hai lượt chính thức đầu. Nếu cả hai chưa hoàn thành, bộ chọn dùng các lượt thử đã hoàn thành. Có thể chọn chiều lượt 3 thủ công. Xem chiều chạy trước khi đặt xe.
+3. Node tự đọc log `decision_*.jsonl` từ các lượt thử có phát lệnh lái. Một lần xác nhận bị chặn làm xe giảm về mức **Khi né/chậm** trên đoạn đó. Hai lượt thử độc lập cùng xác nhận bị chặn theo một hướng sẽ loại đoạn khỏi tuyến của hướng đó nếu chưa có lượt thử đi qua thành công. Giữ cả file `.meta.json` của mỗi log. Chạy quan sát có thể dùng để kiểm tra trước và được loại khỏi dữ liệu học.
+
+Khi chạy, node tìm vòng hợp lệ ngắn nhất theo chiều đã chọn. Nếu LiDAR xác nhận bị chặn, xe ghi lại đoạn, lùi theo vệt đã chạy về trước ngã rẽ còn lối đi hợp lệ, dừng đổi số rồi chạy tiếp. Khi lùi, thiếu dữ liệu hoặc thiếu khoảng trống phía sau làm xe dừng. Log ghi `race_blocked_arc`, `race_backtrack`, `race_junction_reached` và `lap_complete`.
 
 1. Khi bản đồ đã rõ và tuyến còn trống, bấm **Lưu tuyến**, rồi **Lưu bản đồ và tuyến**. File `~/Dekisugi/smartcity-f2/logs/f2_saved_map.json` chứa lưới LiDAR và các waypoint cùng hệ tọa độ. Sao lưu file này về PC.
 2. Trong phiên ROS mới, đặt xe đứng yên ở một mốc đã biết, thuận tiện nhất là đầu tuyến. Mở **Bản đồ đã lưu**, bấm **Chọn mốc và hướng xe**, bấm vào vị trí gần đúng của xe rồi bấm một điểm theo hướng đầu xe.
@@ -96,7 +128,7 @@ Chép mỗi `decision_*.jsonl` cùng file `.meta.json` tương ứng về PC. T�
 ]}
 ```
 
-Chạy `python tools/select_sense_speed.py sense_runs.json`. Công cụ chỉ đề xuất mức có ít nhất hai lượt hoàn thành sạch trên cùng bố trí, **khoảng trống phía trước khi xe còn tiến ít nhất 0,10 m**, không lỗi cảm biến hoặc hết lượt lùi; chọn theo **trung vị thời gian hoàn thành**, rồi in số lần lùi và khoảng trống nhỏ nhất để xem lại. Có thể đặt `minimum_moving_clearance_m` trong manifest theo khoảng dự phòng đã đo trên xe. Nếu trả `null`, chưa đủ dữ liệu để chốt tốc độ. Thử lại mức đã chọn ở một bố trí khác trước ngày thi; kết quả giả lập hoặc một lượt đơn lẻ không đủ xác nhận độ ổn định.
+Chạy `python tools/select_sense_speed.py sense_runs.json`. Công cụ chỉ đề xuất mức có ít nhất hai lượt hoàn thành sạch trên cùng bố trí, **log có `lap_complete` khi xe quay lại điểm xuất phát**, **khoảng trống phía trước khi xe còn tiến ít nhất 0,10 m**, không lỗi cảm biến hoặc hết lượt lùi; chọn theo **trung vị thời gian hoàn thành**, rồi in số lần lùi và khoảng trống nhỏ nhất để xem lại. Có thể đặt `minimum_moving_clearance_m` trong manifest theo khoảng dự phòng đã đo trên xe. Nếu trả `null`, chưa đủ dữ liệu để chốt tốc độ. Thử lại mức đã chọn ở một bố trí khác trước ngày thi; kết quả giả lập hoặc một lượt đơn lẻ không đủ xác nhận độ ổn định.
 
 ## Đo sai số vị trí
 
