@@ -29,6 +29,12 @@ File `--rules-input` có một JSON mỗi dòng theo `frame_id`, ví dụ một 
 
 `rules-input` là nhãn replay đã xác minh để kiểm thử quyết định. Đầu ra hộp biển và mask chưa tự gán biển cho đúng làn hoặc chọn nhánh. Với STOP hoặc đèn yêu cầu dừng, cung cấp `distance_to_stop_m` từ mũi xe. `stop_completed` đến từ lần xác nhận xe đã đứng yên. Khi đèn đang áp dụng mà chưa xác nhận xanh, xe phải giữ khả năng dừng trước vạch. Khi thiếu đường hợp lệ hoặc pose phù hợp, tốc độ đề xuất là 0.
 
+Để thử đề xuất lùi trong replay, thêm `reverse_recovery` vào file `--drive-config`. Ví dụ dùng `{"speed_mps":0.08,"distance_m":0.08,"rear_margin_m":0.12,"timeout_s":1.5,"max_sensor_age_s":0.25}` cho một phép thử. Các số trong ví dụ là giới hạn của replay. Một lần lùi đi thẳng, dừng khi đạt quãng đường hoặc hết thời gian, và không lặp lại cùng `encounter_id`.
+
+- Gắn `corner_confirmed=true` cho cua đã xác định để thử lùi khi cung tiến quá chật. Với biển khuất, gắn cả `sign_expected=true` và `sign_occluded=true` cho biển thuộc làn xe. Detector không thấy biển ở một khung chưa đủ để gắn hai nhãn này.
+- Mỗi dòng có thể mang đối tượng `reverse` với `encounter_id`, `time_s`, `speed_mps`, `odometry_m`, `odometry_age_s`, `scan_age_s`, `rear_clear_m` và `rear_corridor_confirmed`. `odometry_m` là dịch chuyển dọc có dấu, giảm khi lùi. Khoảng trống sau tính từ đuôi xe trên toàn bề rộng hành lang. Cần xác nhận hành lang bằng dữ liệu LiDAR đã kiểm vùng mù.
+- Sau khi dừng, dùng `reverse.recheck_complete=true` ở khung mới để cho phép xét lại lệnh tiến. Với biển khuất, khi đọc lại được biển thì gắn `sign_confirmed=true` cùng hướng hoặc hạn chế đã xác minh. Chế độ này chỉ ghi đề xuất `drive_shadow` và chưa nối với motor.
+
 Tốc độ đề xuất là giới hạn thấp nhất theo độ cong, vùng trống đã quan sát, khoảng phanh, giới hạn biển và giới hạn cơ khí. Khoảng hở là ước lượng từ các góc thân xe dọc theo cung lái. Vùng sát gầm chưa thấy trong ảnh dùng tiết diện gần nhất đến giới hạn cấu hình. Đánh giá tốc độ bằng thời gian vòng hợp lệ, số lần chạm vạch, số lần dừng thiếu hoặc vượt vạch, cùng khoảng hở nhỏ nhất. [Pure Pursuit](https://publications.ri.cmu.edu/implementation-of-the-pure-pursuit-path-tracking-algorithm)
 
 ## Nhận diện

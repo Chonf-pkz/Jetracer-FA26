@@ -17,6 +17,8 @@ os.environ.setdefault("OPENBLAS_CORETYPE", "ARMV8")
 from build_camera_v4 import MODELS, NAMES, ROOT, engine_ready
 from models.camera_v4.camera_motor import R5_SPEED_LIMIT
 
+R5_REVISION = 7
+
 
 @contextmanager
 def motor_process(log_path, max_speed, reverse_once=False):
@@ -178,7 +180,7 @@ def run(args):
     shadow = (LaneController(config, speed=args.speed, variant=other, trace=args.trace_arcs)
               if other else None)
     print("Controller {} | comparison {} | motor {}".format(variant, other, args.drive), flush=True)
-    print("R5 revision 6 | speed limit {:.2f} m/s | tee {}".format(args.speed,args.tee),flush=True)
+    print("R5 revision {} | speed limit {:.2f} m/s | tee {}".format(R5_REVISION,args.speed,args.tee),flush=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     record_dir = ROOT / "records" / ("camera_only_" + stamp)
     record_dir.mkdir(parents=True)
@@ -202,6 +204,7 @@ def run(args):
     speed_events = set()
     approach_events = set()
     ready_before = False
+    capture_every = getattr(args, 'capture_every', 0)
 
     with ExitStack() as stack:
         output = stack.enter_context((record_dir / "decisions.jsonl").open("w", encoding="utf8", buffering=1))
@@ -211,11 +214,10 @@ def run(args):
             raise RuntimeError("Cần backend TensorRT.")
         frames = stack.enter_context(open_source("csi", 640, 480))
         frame0, _ = next(frames)
-        if args.drive and frame0.shape[1::-1] != controller.view.calibration_frame:
-            raise RuntimeError("Khung CSI không khớp độ phân giải khi căn camera.")
+        if frame0.shape[1::-1] != controller.view.calibration_frame:
+            raise RuntimeError("Khung CSI {} không khớp cấu hình {}. Kiểm tra chế độ ảnh và mốc sàn.".format(
+                frame0.shape[1::-1], controller.view.calibration_frame))
         if shadow is not None:
-            if frame0.shape[1::-1] != controller.view.calibration_frame:
-                raise RuntimeError("Kích thước ảnh khác kích thước căn camera.")
             if not cv2.imwrite(str(record_dir / "grid.png"), frame0):
                 raise IOError("Could not save calibration image")
         lane_mask(frame0)
@@ -272,8 +274,9 @@ def run(args):
                           camera_only=True, armed=args.drive, perception=controller.diagnostics,
                           **decision._asdict())
             record.update(variant=variant, filter_revision=4, tee=args.tee, packet_wall_s=packet_time,
-                          planner_revision=5, r5_revision=6, requested_speed_mps=args.speed,
+                          planner_revision=5, r5_revision=R5_REVISION, requested_speed_mps=args.speed,
                           received_monotonic_ns=meta["received_monotonic_ns"], signs=signs,
+                          capture_every=capture_every,
                           stale=not 0. <= age <= .55, t_s=round(start, 6),
                           stage_ms=dict(lane=round((after_lane-start)*1000, 2),
                                         refine=round((after_refine-after_lane)*1000, 2),
@@ -337,6 +340,8 @@ def run(args):
                 if ((turn.phase != last_phase and now-last_turn_shot >= .2)
                         or now-last_turn_shot >= .52 or decision.status=='exit_confirmed'):
                     event=('turn','turn_window')
+            if event is None and capture_every and meta['frame_id'] % capture_every == 0:
+                event = ('sample', 'continuous_sample')
             last_phase=turn.phase
             if event is not None:
                 prefix = "stop" if blocked else "event"
@@ -356,7 +361,7 @@ def run(args):
                         approach_events.add(event[1])
                     elif event[0] == "periodic":
                         snapshots += 1
-                    elif event[0] not in ("cruise", "entry"):
+                    elif event[0] not in ("cruise", "entry", "sample"):
                         saved.add(event)
                         saved.add((event[0], "sign"))
                         if not blocked and decision.status == "short_turn":
@@ -411,6 +416,8 @@ def main():
                         help="Compare R5 and experimental B on identical inputs, motors off")
     parser.add_argument("--trace-arcs", action="store_true",
                         help="Log every path candidate in preview only")
+    parser.add_argument("--capture-every", type=int, default=0,
+                        help="Save the frame and masks every N decisions to the bounded capture queue")
     args = parser.parse_args()
     if sum((args.compare_mask, args.compare_last, args.compare_clean, args.shadow_b, args.compare_original, args.compare_v4)) > 1:
         parser.error("Choose only one comparison")
@@ -420,6 +427,8 @@ def main():
         parser.error("Chế độ so sánh và ghi mọi cung chỉ dùng khi không có --drive.")
     if not .05 <= args.speed <= R5_SPEED_LIMIT:
         parser.error("--speed trong khoảng 0.05 đến 0.50")
+    if args.capture_every < 0:
+        parser.error("--capture-every phải là số không âm")
     if args.reverse_once:
         if not args.drive or args.camera_checked or args.tee != "stop" or args.clean or args.speed != .12:
             parser.error("Dùng riêng python3 camera_drive_r5.py --drive --reverse-once")

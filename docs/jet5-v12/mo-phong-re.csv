@@ -1,0 +1,16 @@
+turn,rule,runs,wheel_contact,body_over,stopped,reversed,median_cm,p5_cm
+đường trong vào nhánh 400 (giao lộ),v11,500,500,500,0,0,-10.4,-15.2
+đường trong vào nhánh 400 (giao lộ),wide,500,24,36,0,0,3.1,0.1
+đường trong vào nhánh 400 (giao lộ),reverse,500,23,35,2,0,3.1,0.1
+vòng ngoài vào nhánh 400,v11,500,499,500,0,0,-7.6,-13.7
+vòng ngoài vào nhánh 400,wide,500,1,1,0,0,6.8,2.8
+vòng ngoài vào nhánh 400,reverse,500,1,1,0,0,6.8,2.8
+nhánh 400 ra vòng ngoài (chữ T),v11,500,500,500,0,0,-10.4,-15.2
+nhánh 400 ra vòng ngoài (chữ T),wide,500,17,21,0,0,5.4,0.8
+nhánh 400 ra vòng ngoài (chữ T),reverse,500,16,20,2,0,5.4,0.9
+"đường trong vào nhánh 400 (giao lộ), nhận góc muộn",wide,500,477,494,0,0,-9.7,-18.3
+"đường trong vào nhánh 400 (giao lộ), nhận góc muộn",reverse,500,0,15,0,500,6.2,4.0
+"vòng ngoài vào nhánh 400, nhận góc muộn",wide,500,477,494,0,0,-9.3,-17.2
+"vòng ngoài vào nhánh 400, nhận góc muộn",reverse,500,0,32,0,500,7.4,3.4
+"nhánh 400 ra vòng ngoài (chữ T), nhận góc muộn",wide,500,14,33,0,0,6.2,1.7
+"nhánh 400 ra vòng ngoài (chữ T), nhận góc muộn",reverse,500,0,8,0,98,6.7,3.8

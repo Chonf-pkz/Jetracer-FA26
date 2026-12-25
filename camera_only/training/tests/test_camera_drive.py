@@ -63,3 +63,54 @@ class GroundPlannerTests(unittest.TestCase):
         self.config["image_points"][-1][0] += .2
         with self.assertRaisesRegex(ValueError, "configured point error"):
             GroundPlanner(self.config)
+
+    def reverse_plan(self):
+        self.config["reverse_recovery"] = dict(speed_mps=.08, distance_m=.08, rear_margin_m=.12,
+                                               timeout_s=1.5, max_sensor_age_s=.25)
+        return GroundPlanner(self.config).plan
+
+    def evidence(self, frame=1, **updates):
+        return dict(self.rules, frame_id=frame,
+                    reverse=dict(encounter_id="corner-1", time_s=frame * .1, odometry_m=0.,
+                                 speed_mps=0., rear_clear_m=.3, rear_corridor_confirmed=True,
+                                 scan_age_s=.05, odometry_age_s=.05, **updates))
+
+    def test_tight_corner_starts_one_bounded_straight_reverse(self):
+        plan = self.reverse_plan()
+        narrow = self.lane(left=-.10, right=.13)
+        rules = self.evidence()
+        self.assertEqual(plan(narrow, rules)["reason"], "edge_clearance")
+        rules["corner_confirmed"] = True
+        move = plan(narrow, rules)
+        self.assertEqual(move["reason"], "reverse_for_tight_corner")
+        self.assertEqual((move["target_speed_mps"], move["steering_rad"]), (-.08, 0.))
+        advanced = self.evidence(frame=2)
+        advanced["reverse"]["odometry_m"] = -.081
+        self.assertEqual(plan(narrow, advanced)["reason"], "reverse_recheck")
+        self.assertEqual(plan(self.lane(), self.evidence(frame=3))["target_speed_mps"], 0)
+        release = self.evidence(frame=4, recheck_complete=True)
+        release["corner_confirmed"] = True
+        self.assertEqual(plan(narrow, release)["reason"], "reverse_no_new_encounter")
+
+    def test_occlusion_requires_a_fresh_confirmed_rear_and_a_new_sign_read(self):
+        plan = self.reverse_plan()
+        approach = dict(self.evidence(), sign_expected=True, sign_occluded=True)
+        approach["reverse"]["scan_age_s"] = .31
+        self.assertEqual(plan(self.lane(), approach)["reason"], "reverse_rear_unverified")
+        approach["reverse"]["scan_age_s"] = .01
+        self.assertEqual(plan(self.lane(), approach)["reason"], "reverse_to_reobserve_sign")
+        lost = self.evidence(frame=2)
+        lost["reverse"]["rear_corridor_confirmed"] = False
+        self.assertEqual(plan(self.lane(), lost)["reason"], "reverse_aborted")
+        later = self.evidence(frame=3, recheck_complete=True)
+        self.assertEqual(plan(self.lane(), later)["reason"], "reverse_waiting_for_recheck")
+        later["sign_confirmed"] = True
+        self.assertGreater(plan(self.lane(), later)["target_speed_mps"], 0)
+
+    def test_recovery_does_not_move_on_red_or_after_stale_frames(self):
+        plan = self.reverse_plan()
+        rules = dict(self.evidence(), traffic_light="red", sign_expected=True, sign_occluded=True)
+        self.assertEqual(plan(self.lane(), rules)["reason"], "stop_line_unverified")
+        rules["traffic_light"] = "green"
+        self.assertLess(plan(self.lane(), rules)["target_speed_mps"], 0)
+        self.assertEqual(plan(self.lane(), self.evidence(frame=5))["reason"], "reverse_aborted")

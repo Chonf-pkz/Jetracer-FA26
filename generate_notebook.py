@@ -12,13 +12,38 @@ INTRO = r'''# JetRacer Live Control Center
 
 Notebook hợp nhất điều khiển tay cầm, tự lái, camera và recorder.
 
-Mặc định `COLLECTION_ONLY = True`: chỉ cần notebook và thư viện phần cứng để
-thu dataset với driver phần cứng sẵn có, chưa cần `runtime/`, PyTorch,
-ONNX Runtime hoặc model.
+Đặt `COLLECTION_ONLY = True` nếu chỉ muốn ghi dataset bằng tay cầm.
 Chạy đầy đủ các mục setup **1–3** để khởi tạo phần cứng và thư mục lưu dữ liệu.
 Mục **4** hiển thị dashboard tương tác; mục **5** cuối notebook so sánh kết quả.
-Sau khi export, upload `runtime/` và `models/`, đặt `COLLECTION_ONLY = False`,
-rồi chọn model và bấm **Nạp model** trong dashboard. Mọi lần nạp đều đưa xe về STOP.
+Chọn **MobileNetV3-Small** trong tab Auto rồi bấm **Nạp model**. Mọi lần nạp đều đưa xe về STOP.
+Kiểm tra **LIVE_JET5_SIGNS_10** và **Hỗ trợ bám làn xe 5** trước khi chạy.
+Trong STOP, chọn **Đi theo biển** để thử nhận mũi tên trên từng ảnh camera 640×360.
+Ga tự động khi bật tùy chọn này bị giới hạn ở 0.12. Lần đầu thử với bánh xe kê cao.
+Biển đi thẳng, trái, phải điều chỉnh lái. Xe dừng khi xác nhận biển cấm đi vào ngay trước mặt
+hoặc không đo được chuyển động lúc cua. Đèn giao thông vẫn chỉ hiển thị qua YOLO.
+V10 đối chiếu vạch vàng với lề đỏ trắng để chỉnh về làn phải (**yellow_drift**).
+Khi lề đỏ nằm bên trái, **left_border_drift** giúp giữ khoảng cách với vạch vàng.
+**right_bend** hỗ trợ ôm cua phải khi đủ khoảng trống sau đảo.
+**island_front** giúp tránh mép trước của đảo bên phải khi xe đi qua khoảng trống giữa hai đảo.
+**wide_right** giữ lái thẳng thêm 0,6 giây so với V9 trước khi rẽ phải ở góc rộng.
+**zebra** chờ qua vạch đi bộ trước khi xác nhận góc rẽ trái.
+Nếu xe đang bám làn mà hai nét vàng liên tiếp đều nằm hẳn bên phải
+trong 4 ảnh, xe về STOP (**opposite_lane**). Đặt xe lại giữa làn phải.
+**align** tiếp tục theo dõi biển. Khi rẽ trái trên đường hai chiều, nếu góc đảo
+ra ngoài ảnh, xe có thể căn theo biển và hai mép làn (**perimeter**). Khi có chữ
+**WAIT SIGN**, xe chờ thấy biển lớn dần và dịch sang phải. Nếu mất dấu, xe về STOP.
+**advance** giữ lái thẳng một đoạn ngắn để bánh trong đi qua góc đảo rồi **turn** mới rẽ.
+Xe có thể về STOP nếu mất góc đảo, góc đảo chắn đường hoặc chân biển nằm ngay trước xe.
+Để lấy lại tầm nhìn, chờ xe dừng hẳn, kiểm tra trực tiếp phía sau, tích xác nhận rồi bấm
+**Lùi 1 nhịp** trong 3 giây. Chỉ dùng khi đã thử chiều quay trên xe kê cao và đoạn sau trống.
+Xe lùi thẳng với lệnh ga −0.10 trong khoảng 0.45 giây rồi về STOP. Quãng lùi thực tế chưa đo.
+Kiểm tra lại vị trí và ảnh trước khi bấm AUTO. Không dùng nếu xe đã mắc vào chân biển.
+Khi xác nhận vùng đỏ hoặc đảo gạch chéo
+trong 4 khung liên tiếp, xe về STOP. Đặt xe lại trong làn rồi mới bấm AUTO.
+Khi bật **Tự ghi khi AUTO**, video và CSV theo lựa chọn ở tab Record được lưu trong records/run_*.
+Bỏ chọn để so sánh với điều khiển cũ. Chọn ga tối thiểu thấp hơn ga tối đa để xe giảm ga khi vào cua.
+Bật **YOLO nền** để xem ảnh nhận diện riêng và ghi log vào `records/signals/`.
+YOLO chỉ hiển thị và ghi log, kể cả khi xe đang AUTO.
 Tab **Benchmark** ghi một lượt chạy cho model hiện tại: bắt đầu ở vạch xuất phát,
 đánh dấu vòng/chạm vạch/can thiệp bằng nút. Chỉ bật xác nhận quan sát khi có người
 ghi đầy đủ các sự kiện; thiếu quan sát sẽ được hiển thị là chưa biết, không phải 0.
@@ -38,9 +63,10 @@ SETUP = r'''# ============================================================
 # 1. SETUP IMPORTS, PROJECT PATHS, AND CLEAN OLD CALLBACKS
 # ============================================================
 import os
+import html
 
-COLLECTION_ONLY = True  # Thu dataset trước; chỉ đổi False khi đã có model mới.
-LIVE_BUILD = "SPEEDTRACK_BENCHMARK_V1"
+COLLECTION_ONLY = None  # Tự nhận model xe 5. Đặt COLLECTION_ONLY = True để chỉ thu dataset.
+LIVE_BUILD = "LIVE_JET5_SIGNS_10"
 
 # JetPack 4/OpenBLAS trên Nano có thể chọn nhầm CPU kernel.
 os.environ.setdefault("OPENBLAS_CORETYPE", "ARMV8")
@@ -182,7 +208,7 @@ from jetcam.csi_camera import CSICamera
 print("✅ Setup imports hoàn tất")
 print("Python kernel:", sys.executable)
 print("Project:", PROJECT_ROOT)
-print("Chế độ:", "THU DATASET / MANUAL" if COLLECTION_ONLY else "MODEL ONLY (không geometry)")
+print("Chế độ:", "THU DATASET / MANUAL" if COLLECTION_ONLY else "Kiểm tra model ở mục 3")
 print("Build:", LIVE_BUILD)
 '''
 
@@ -209,6 +235,9 @@ else:
     print("✅ Đã khởi tạo xe")
 
 car.throttle = 0.0
+if getattr(car, "throttle_motor", None) is not None:
+    # An unchanged trait may not notify the ServoKit observer after a restart.
+    car.throttle_motor.throttle = 0.0
 car.steering = 0.0
 car.throttle_gain = INITIAL_THROTTLE_GAIN
 car.steering_gain = INITIAL_STEERING_GAIN
@@ -219,7 +248,20 @@ try:
 except Exception as error:
     print("⚠️ Không thể đặt PWM lái:", error)
 
-camera = CSICamera(
+class LiveCSICamera(CSICamera):
+    """Use the JetCam sensor settings, but drop queued frames on slow callbacks."""
+    latest_only = False
+
+    def _gst_str(self, *args, **kwargs):
+        pipeline = super()._gst_str(*args, **kwargs)
+        if pipeline.rstrip().endswith("! appsink"):
+            self.latest_only = True
+            return pipeline.rstrip() + " max-buffers=1 drop=true sync=false"
+        return pipeline
+
+
+camera_class = LiveCSICamera if callable(getattr(CSICamera, "_gst_str", None)) else CSICamera
+camera = camera_class(
     width=CAMERA_WIDTH,
     height=CAMERA_HEIGHT,
     capture_width=1280,
@@ -227,6 +269,7 @@ camera = CSICamera(
     capture_fps=30,
 )
 camera.running = False
+print("CSI appsink", "latest only" if getattr(camera, "latest_only", False) else "JetCam default")
 
 
 def _lock_camera_controls_best_effort(capture):
@@ -285,7 +328,16 @@ _model_setup_shutdown = globals().get("shutdown_dashboard")
 if callable(_model_setup_shutdown):
     _model_setup_shutdown(release_camera=False)
 
+from pathlib import Path
 MODEL_ROOT = PROJECT_ROOT / "models"
+JET5_MODELS = Path.home() / "Dekisugi" / "rl-creep" / "models"
+if not (MODEL_ROOT / "mobilenet_v3_small" / "manifest.json").is_file():
+    if (JET5_MODELS / "mobilenet_v3_small" / "manifest.json").is_file():
+        MODEL_ROOT = JET5_MODELS
+if COLLECTION_ONLY is None:
+    COLLECTION_ONLY = not (MODEL_ROOT / "mobilenet_v3_small" / "manifest.json").is_file()
+SIGN_MODELS = next((root for root in (MODEL_ROOT, JET5_MODELS)
+                    if (root / "jet5-signals.onnx").is_file() and (root / "signals.json").is_file()), None)
 THROTTLE_POLICY_MODE = "off"  # "off", "shadow", "active"; apply by rerunning setup.
 # Để so A/B, lưu policy thử nghiệm tên riêng, ví dụ throttle_policy_contact.json.
 THROTTLE_POLICY_PATH = MODEL_ROOT / "throttle_policy.json"
@@ -363,6 +415,9 @@ if callable(_previous_dashboard_shutdown):
 MODE_STOP = "STOP"
 MODE_MANUAL = "MANUAL"
 MODE_AUTO = "AUTO"
+MODE_BACKUP = "BACKUP"
+BACKUP_DURATION = .45
+BACKUP_GAP = .16
 AUTO_AVAILABLE = not COLLECTION_ONLY and backend is not None and drive_controller is not None
 # Snapshot setup configuration: editing globals cannot toggle a moving dashboard.
 _dashboard_policy_mode = "off" if COLLECTION_ONLY else globals().get("THROTTLE_POLICY_MODE", "off")
@@ -407,7 +462,7 @@ elif _camera_intrinsics_path.is_file():
     except (OSError, ValueError):
         _camera_setup_message = "Không đọc được hiệu chuẩn. Hãy lấy mẫu lại."
 
-PREVIEW_FPS = 12.0
+PREVIEW_FPS = 6.0  # Limit Jupyter traffic independently of the control loop.
 PREVIEW_JPEG_QUALITY = 65
 DATASET_JPEG_QUALITY = 90
 STEERING_MAX_DEG = 30.0
@@ -425,6 +480,12 @@ if drive_controller is not None:
 _state_lock = threading.RLock()
 _state = {
     "mode": MODE_STOP,
+    "neutral_since": time.monotonic(),
+    "backup_confirmed": None,
+    "backup_deadline": None,
+    "backup_lockout": 0.,
+    "rescan_until": 0.,
+    "camera_stamp": None,
     "gamepad_connected": False,
     "last_preview_time": 0.0,
     "last_control_time": None,
@@ -480,6 +541,53 @@ camera_view = widgets.Image(
     format="jpeg", width=CAMERA_WIDTH, height=CAMERA_HEIGHT
 )
 mode_status = widgets.HTML()
+_signal_models = globals().get("SIGN_MODELS")
+yolo_toggle = widgets.ToggleButton(description="YOLO nền", disabled=_signal_models is None)
+yolo_status = widgets.HTML(value="YOLO đang tắt" if _signal_models else "Chưa tìm thấy model YOLO")
+yolo_view = widgets.Image(format="jpeg", layout=widgets.Layout(width="420px"))
+_live_signs = None
+_last_yolo_result = None
+
+
+def _set_yolo(change):
+    global _live_signs, _last_yolo_result
+    if not change["new"]:
+        if _live_signs is not None:
+            _live_signs.close()
+        yolo_status.value = "YOLO đang tắt"
+        yolo_view.value = b""
+        return
+    if _live_signs is not None and _live_signs.thread.is_alive():
+        yolo_toggle.value = False
+        yolo_status.value = "Đợi lượt YOLO trước kết thúc rồi bật lại"
+        return
+    try:
+        from runtime.live_signs import LiveSigns
+        _live_signs = LiveSigns(_signal_models, RECORDS_ROOT / "signals")
+        _last_yolo_result = None
+        yolo_status.value = "Đang nạp YOLO"
+    except Exception as error:
+        yolo_toggle.value = False
+        yolo_status.value = html.escape(str(error))
+
+
+yolo_toggle.observe(_set_yolo, names="value")
+
+
+def _update_yolo_preview(frame, frame_id, captured, timestamp):
+    global _last_yolo_result
+    if not yolo_toggle.value or _live_signs is None:
+        return
+    try:
+        _live_signs.submit(frame, frame_id, captured, timestamp)
+        result = _live_signs.result
+        if result is not _last_yolo_result:
+            yolo_status.value = html.escape(result[0])
+            yolo_view.value = result[1] or b""
+            _last_yolo_result = result
+    except Exception as error:
+        _live_signs.close()
+        _log("Lỗi hiển thị YOLO: {}".format(error))
 camera_status = widgets.HTML(value="<b>📷 Camera:</b> đang khởi động...")
 telemetry_status = widgets.HTML()
 record_status = widgets.HTML(value="<b>⚪ Record:</b> chưa ghi")
@@ -507,6 +615,20 @@ btn_load_model = widgets.Button(
 )
 model_status = widgets.HTML(value="<b>Model:</b> chưa nạp; AUTO đã khóa")
 throttle_policy_status = widgets.HTML()
+lane_assist_toggle = widgets.Checkbox(
+    value=False, disabled=True, description="Hỗ trợ bám làn xe 5", indent=False)
+follow_signs_toggle = widgets.Checkbox(
+    value=False, disabled=True, description="Đi theo biển (thử nghiệm, ga ≤ 0.12)", indent=False,
+    layout=widgets.Layout(width="420px"))
+auto_record_toggle = widgets.Checkbox(
+    value=True, disabled=True, description="Tự ghi khi AUTO (xe 5)", indent=False)
+rear_clear = widgets.Checkbox(
+    value=False, disabled=True, description="Xe đã dừng, tôi đã kiểm tra phía sau trống",
+    indent=False, layout=widgets.Layout(width="405px"))
+btn_backup = widgets.Button(description="Lùi 1 nhịp", disabled=True, button_style="warning")
+backup_status = widgets.HTML()
+_assist_factory = None
+_lane_assist = None
 benchmark_track = widgets.Text(value="speedtrack", description="Track")
 benchmark_observed = widgets.Checkbox(
     value=False, description="Có người ghi đầy đủ vòng/chạm vạch/can thiệp",
@@ -581,6 +703,24 @@ record_video = widgets.Checkbox(
 record_log = widgets.Checkbox(
     value=True, description="Telemetry CSV", indent=False
 )
+_manual_record_options = None
+
+
+def _sync_record_mode(mode):
+    global _manual_record_options
+    if mode in (MODE_AUTO, MODE_BACKUP):
+        if _manual_record_options is None:
+            _manual_record_options = (record_dataset.value, record_video.value)
+            if record_dataset.value:
+                record_video.value = True
+        record_dataset.value = False
+        record_dataset.disabled = True
+    elif _manual_record_options is not None:
+        record_dataset.disabled = False
+        record_dataset.value, record_video.value = _manual_record_options
+        _manual_record_options = None
+
+
 record_fps = widgets.FloatSlider(
     value=10.0, min=1.0, max=20.0, step=1.0,
     description="Record FPS", continuous_update=False,
@@ -706,6 +846,12 @@ def _sync_benchmark_controls():
     stopped = _state["shutdown"]
     auto_max_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
     auto_min_throttle.disabled = busy or stopped or not AUTO_AVAILABLE
+    lane_assist_toggle.disabled = (busy or stopped or not AUTO_AVAILABLE or
+                                   _assist_factory is None or _state["mode"] != MODE_STOP)
+    auto_record_toggle.disabled = lane_assist_toggle.disabled
+    follow_signs_toggle.disabled = lane_assist_toggle.disabled
+    rear_clear.disabled = lane_assist_toggle.disabled
+    btn_backup.disabled = rear_clear.disabled or not rear_clear.value
     shadow_disabled = not _can_edit_shadow_settings()
     steering_rate_selector.disabled = shadow_disabled
     shadow_floor_preset.disabled = shadow_disabled
@@ -798,11 +944,18 @@ def _finish_benchmark(reason="completed", run=None):
 
 
 def _load_selected_model(button=None):
-    global backend, AUTO_AVAILABLE, _model_generation
+    global backend, AUTO_AVAILABLE, _model_generation, _assist_factory
     _set_mode(MODE_STOP, "model_change")
     with _state_lock:
         _model_generation += 1
         backend = None
+        _assist_factory = None
+        lane_assist_toggle.value = False
+        lane_assist_toggle.disabled = True
+        auto_record_toggle.disabled = True
+        follow_signs_toggle.value = False
+        follow_signs_toggle.disabled = True
+        rear_clear.disabled = btn_backup.disabled = True
         AUTO_AVAILABLE = False
         btn_auto.disabled = True
         auto_max_throttle.value = 0.0
@@ -824,6 +977,15 @@ def _load_selected_model(button=None):
                 warmup = np.zeros((CAMERA_HEIGHT, CAMERA_WIDTH, 3), dtype=np.uint8)
             if candidate.manifest.get("approach") == "steering":
                 candidate.predict(warmup)
+            if candidate.manifest["model_id"] == "mobilenet_v3_small":
+                from runtime.jet5_lane import Jet5LaneAssist, JET5_LANE_SHA256, ASSIST_VERSION
+                if candidate.identity.get("onnx_sha256") == JET5_LANE_SHA256:
+                    if ASSIST_VERSION != 10:
+                        raise RuntimeError("Sai phiên bản runtime. Khởi động lại kernel trong live-v10.")
+                    Jet5LaneAssist(follow_signs=True)  # Check sign module before enabling AUTO.
+                    _assist_factory = Jet5LaneAssist
+                    lane_assist_toggle.value = True
+                    auto_min_throttle.value = .10
             backend = candidate
             AUTO_AVAILABLE = True
             btn_auto.disabled = False
@@ -833,6 +995,10 @@ def _load_selected_model(button=None):
             model_status.value = "<b>Model:</b> {} — {}".format(
                 candidate.manifest.get("display_name", candidate.manifest["model_id"]), ", ".join(candidate.providers)
             )
+            if _assist_factory is not None:
+                model_status.value += " · <b>Jet5 V10</b>"
+            elif candidate.manifest["model_id"] == "mobilenet_v3_small":
+                model_status.value += " · <b>Model khác xe 5, V10 tắt</b>"
             _update_throttle_policy_status(candidate)
             _log("Đã nạp {}; xe vẫn STOP, Auto max throttle = 0".format(model_selector.value))
         except Exception as error:
@@ -857,6 +1023,8 @@ def _start_benchmark(button=None):
         _benchmark_pending = request_token
         _sync_benchmark_controls()
         max_limit = float(auto_max_throttle.value)
+        if _lane_assist is not None and _lane_assist.signs is not None:
+            max_limit = min(max_limit, .12)
         min_limit = min(float(auto_min_throttle.value), max_limit)
         drive_controller.set_throttle_limits(min_limit, max_limit)
         settings = {
@@ -873,6 +1041,8 @@ def _start_benchmark(button=None):
                 if not key.startswith("_") and isinstance(value, (str, int, float, bool))
             },
             "build": LIVE_BUILD,
+            "jet5_lane_assist": _lane_assist is not None,
+            "jet5_follow_signs": _lane_assist is not None and _lane_assist.signs is not None,
             "benchmark_live_summary": _dashboard_live_summary,
             "throttle_policy": _throttle_policy_settings(selected_backend),
         }
@@ -938,18 +1108,26 @@ def _benchmark_event(kind):
         _log("Lượt benchmark vừa kết thúc; sự kiện không được thêm")
 
 
-def _set_car(steering, throttle):
+def _set_car(steering, throttle, reassert_neutral=False):
     steering = _clip(steering)
     throttle = _clip(throttle)
     with _state_lock:
+        if throttle == 0.0:
+            car.throttle = 0.0
+            # Traitlets does not re-send an unchanged value. Reassert neutral
+            # on mode transitions, without repeated I2C writes on every preview.
+            if reassert_neutral and getattr(car, "throttle_motor", None) is not None:
+                car.throttle_motor.throttle = 0.0
         car.steering = steering
-        car.throttle = throttle
+        if throttle != 0.0:
+            car.throttle = throttle
     return steering, throttle
 
 
 def _update_mode_status(extra=""):
     mode = _state["mode"]
-    colors = {MODE_STOP: "red", MODE_MANUAL: "#0b70c9", MODE_AUTO: "green"}
+    colors = {MODE_STOP: "red", MODE_MANUAL: "#0b70c9", MODE_AUTO: "green",
+              MODE_BACKUP: "#ae5300"}
     text = "<b style='color:{};font-size:18px'>MODE: {}</b>".format(
         colors.get(mode, "black"), mode
     )
@@ -1043,6 +1221,10 @@ CSV_FIELDS = [
     "model_instability", "curve_demand", "target_throttle",
     "control_fps", "safety_stop",
     "model_id", "benchmark_run_id", "preprocess_ms", "inference_ms", "postprocess_ms", "total_ms",
+    "live_build", "lane_assist", "edge_source", "edge_risk", "edge_preview",
+    "shoulder_x46", "divider_x46", "left_border_x46", "waiting_for_sign",
+    "sign_stage", "sign_direction", "sign_x", "sign_height", "sign_yaw_deg", "turn_request",
+    "sign_age_ms", "turn_entry", "border_across_exit", "corner_x", "corner_y", "straight_hold",
 ]
 
 
@@ -1126,6 +1308,27 @@ def _write_record_packet(packet):
         "inference_ms": telemetry.get("inference_ms", ""),
         "postprocess_ms": telemetry.get("postprocess_ms", ""),
         "total_ms": telemetry.get("total_ms", ""),
+        "live_build": LIVE_BUILD,
+        "lane_assist": telemetry.get("lane_assist", ""),
+        "edge_source": telemetry.get("edge_source", ""),
+        "edge_risk": _fmt(telemetry.get("edge_risk"), 3),
+        "edge_preview": telemetry.get("edge_preview", ""),
+        "shoulder_x46": _fmt(telemetry.get("shoulder_x46"), 1),
+        "divider_x46": _fmt(telemetry.get("divider_x46"), 1),
+        "left_border_x46": _fmt(telemetry.get("left_border_x46"), 1),
+        "waiting_for_sign": telemetry.get("waiting_for_sign", ""),
+        "sign_stage": telemetry.get("sign_stage", ""),
+        "sign_direction": telemetry.get("sign_direction", ""),
+        "sign_x": telemetry.get("sign_x", ""),
+        "sign_height": telemetry.get("sign_height", ""),
+        "sign_yaw_deg": _fmt(telemetry.get("sign_yaw_deg"), 2),
+        "turn_request": _fmt(telemetry.get("turn_request"), 3),
+        "sign_age_ms": _fmt(telemetry.get("sign_age_ms"), 1),
+        "turn_entry": telemetry.get("turn_entry", ""),
+        "border_across_exit": telemetry.get("border_across_exit", ""),
+        "corner_x": telemetry.get("corner_x", ""),
+        "corner_y": telemetry.get("corner_y", ""),
+        "straight_hold": telemetry.get("straight_hold", ""),
         "frame_id": frame_id,
         "timestamp": packet["timestamp"],
         "frame_monotonic_seconds": _fmt(frame_time, 6),
@@ -1168,8 +1371,40 @@ def _write_record_packet(packet):
     _record["written_count"] = int(_record["written_count"]) + 1
 
 
-def _record_worker(record_queue, stop_event):
+def _open_record_files(frame_size):
+    """Keep disk and codec setup off the lock used for steering and STOP."""
+    session_dir = _record["session_dir"]
+    session_dir.mkdir(parents=True, exist_ok=False)
+    if _record["dataset"]:
+        _record["images_dir"].mkdir()
+    if _record["dataset"] or _record["log"]:
+        csv_name = "labels.csv" if _record["dataset"] else "telemetry.csv"
+        csv_file = (session_dir / csv_name).open("w", newline="")
+        _record["csv_file"] = csv_file
+        _record["csv_writer"] = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+        _record["csv_writer"].writeheader()
+        csv_file.flush()
+    if _record["video"]:
+        path = str(session_dir / "validation_overlay.avi")
+        for codec in ("XVID", "MJPG"):
+            try:
+                writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*codec),
+                                         _record["video_fps"], frame_size)
+                if writer.isOpened():
+                    _record["video_writer"] = writer
+                    return
+                writer.release()
+            except cv2.error:
+                continue
+        if _record["csv_writer"] is None:
+            raise RuntimeError("Không mở được VideoWriter: " + path)
+        _record["video"] = False
+        _record["video_warning"] = "Không mở được video, tiếp tục ghi CSV"
+
+
+def _record_worker(record_queue, stop_event, frame_size):
     try:
+        _open_record_files(frame_size)
         while not stop_event.is_set() or not record_queue.empty():
             try:
                 packet = record_queue.get(timeout=0.10)
@@ -1182,6 +1417,9 @@ def _record_worker(record_queue, stop_event):
     except Exception as error:
         _record["worker_error"] = str(error)
         _record["active"] = False
+        record_status.value = "Lỗi ghi dữ liệu: {}".format(error)
+        btn_record_start.disabled = False
+        btn_record_stop.disabled = True
     finally:
         _close_record_files()
 
@@ -1211,7 +1449,7 @@ def _stop_recording_internal(reason="Đã dừng record"):
         _close_record_files()
         count = int(_record["written_count"])
         dropped = int(_record["dropped_frames"])
-        worker_error = _record.get("worker_error") or ""
+        worker_error = _record.get("worker_error") or _record.get("video_warning") or ""
         _record["thread"] = None
         _record["queue"] = None
         _record["stop_event"] = None
@@ -1267,59 +1505,31 @@ def _start_recording_impl(button=None):
             session_dir = DATASET_ROOT / ("session_" + stamp)
         else:
             session_dir = RECORDS_ROOT / ("run_" + stamp)
-        session_dir.mkdir(parents=True, exist_ok=False)
-
-        images_dir = None
-        if save_dataset:
-            images_dir = session_dir / "images"
-            images_dir.mkdir(parents=False, exist_ok=False)
-
-        csv_file = None
-        csv_writer = None
-        if save_dataset or save_log:
-            csv_name = "labels.csv" if save_dataset else "telemetry.csv"
-            csv_file = (session_dir / csv_name).open("w", newline="")
-            csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
-            csv_writer.writeheader()
-            csv_file.flush()
-
-        video_writer = None
+        images_dir = session_dir / "images" if save_dataset else None
+        frame_height, frame_width = frame.shape[:2]
         requested_fps = float(record_fps.value)
         fps = requested_fps
         if _state["mode"] == MODE_AUTO:
             observed_fps = float(_state.get("control_fps") or 0.0)
             if observed_fps <= 0.0:
-                observed_fps = 3.0
+                # Control FPS is reset on AUTO entry, before automatic recording.
+                observed_fps = 8.0 if _assist_factory is not None else 3.0
             fps = min(requested_fps, max(1.0, observed_fps))
-        if save_video:
-            video_path = session_dir / "validation_overlay.avi"
-            fourcc = cv2.VideoWriter_fourcc(*"XVID")
-            frame_height, frame_width = frame.shape[:2]
-            video_writer = cv2.VideoWriter(
-                str(video_path), fourcc, fps,
-                (int(frame_width), int(frame_height))
-            )
-            if not video_writer.isOpened():
-                if csv_file is not None:
-                    csv_file.close()
-                raise RuntimeError(
-                    "Không mở được VideoWriter: {}".format(video_path)
-                )
-
         record_start_time = time.monotonic()
         record_queue = queue.Queue(maxsize=8)
         record_stop_event = threading.Event()
         record_thread = threading.Thread(
             target=_record_worker,
-            args=(record_queue, record_stop_event),
+            args=(record_queue, record_stop_event, (int(frame_width), int(frame_height))),
             name="jetracer-recorder",
             daemon=True,
         )
         _record.update({
             "active": True, "dataset": save_dataset, "video": save_video,
+            "save_stop_frame": save_video,
             "log": save_log, "session_dir": session_dir,
-            "images_dir": images_dir, "csv_file": csv_file,
-            "csv_writer": csv_writer, "video_writer": video_writer,
+            "images_dir": images_dir, "csv_file": None,
+            "csv_writer": None, "video_writer": None, "video_warning": "",
             "video_frame_index": 0, "video_fps": fps,
             "sample_index": 0, "written_count": 0,
             "start_time": record_start_time,
@@ -1329,7 +1539,6 @@ def _start_recording_impl(button=None):
             "stop_event": record_stop_event, "dropped_frames": 0,
             "worker_error": "",
         })
-        record_thread.start()
         btn_record_start.disabled = True
         btn_record_stop.disabled = False
         record_status.value = (
@@ -1338,6 +1547,7 @@ def _start_recording_impl(button=None):
             )
         )
         _log("Bắt đầu record: {}".format(session_dir))
+        record_thread.start()
 
 
 def _start_recording(button=None):
@@ -1410,12 +1620,13 @@ def _record_frame_if_due(
             packet["dropped_frames"] = int(_record["dropped_frames"])
             record_queue.put_nowait(packet)
         _record["sample_index"] = sample_index + 1
-        record_status.value = (
-            "<b style='color:red'>🔴 ĐANG RECORD</b> — hàng đợi {} — "
-            "bỏ {} frame".format(
-                record_queue.qsize(), _record["dropped_frames"]
+        if sample_index % max(1, int(_record["video_fps"] / 2)) == 0:
+            record_status.value = (
+                "<b style='color:red'>🔴 ĐANG RECORD</b> — hàng đợi {} — "
+                "bỏ {} frame {}".format(
+                    record_queue.qsize(), _record["dropped_frames"], _record["video_warning"]
+                )
             )
-        )
 
 
 def _stop_recording(button=None):
@@ -1536,9 +1747,48 @@ def _measure_camera_pose(frame):
 # ------------------------------------------------------------
 # Mode state machine
 # ------------------------------------------------------------
+def _confirm_rear(change):
+    with _state_lock:
+        ready = change["new"] and not rear_clear.disabled and _state["mode"] == MODE_STOP
+        _state["backup_confirmed"] = time.monotonic() if ready else None
+        btn_backup.disabled = not ready
+        if ready:
+            backup_status.value = "Bấm Lùi 1 nhịp trong 3 giây nếu phía sau vẫn trống."
+
+
+def _backup_check(now):
+    confirmed = _state["backup_confirmed"]
+    last = _state["camera_stamp"]
+    if (_state["mode"] != MODE_STOP or _state["shutdown"] or not AUTO_AVAILABLE
+            or _assist_factory is None or _benchmark_run or _benchmark_pending
+            or _record["active"] or _camera_setup_busy or _watchdog_stop.is_set()
+            or not _watchdog_thread.is_alive()):
+        return "Cần STOP, nạp đúng model xe 5 và kết thúc ghi hình."
+    if not rear_clear.value or confirmed is None or not 0 <= now-confirmed <= 3.:
+        return "Kiểm tra lại phía sau và tích xác nhận mới."
+    if now-_state["neutral_since"] < .65 or car.throttle != 0.:
+        return "Chờ xe dừng hẳn rồi xác nhận lại."
+    if last is None or not 0 <= now-last < BACKUP_GAP:
+        return "Camera chưa có hình mới."
+    if not .10 <= float(auto_max_throttle.value) <= .12 or not 0 < float(car.throttle_gain) <= 1.:
+        return "Đặt Auto max trong khoảng 0.10–0.12 và kiểm tra throttle gain."
+    return ""
+
+
+def _backup_stop_reason(now):
+    if now >= _state["backup_deadline"]:
+        return "Đã kết thúc nhịp lùi"
+    if now-_state["last_command_time"] >= BACKUP_GAP:
+        return "Dừng lùi vì mất hình"
+    if not .10 <= float(auto_max_throttle.value) <= .12:
+        return "Dừng lùi vì thay đổi ga"
+    return ""
+
+
 def _set_mode(new_mode, reason="", expected_generation=None, require_stale_command=False):
+    global _lane_assist
     global _model_generation, _benchmark_run, _benchmark_pending, _armed_on_car_trial
-    if new_mode not in (MODE_STOP, MODE_MANUAL, MODE_AUTO):
+    if new_mode not in (MODE_STOP, MODE_MANUAL, MODE_AUTO, MODE_BACKUP):
         raise ValueError("Mode không hợp lệ: {}".format(new_mode))
     with _state_lock:
         if _camera_setup_busy and new_mode != MODE_STOP:
@@ -1552,14 +1802,54 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
         ):
             return False
         previous_mode = _state["mode"]
+        now = time.monotonic()
+        if new_mode != MODE_STOP and _state["shutdown"]:
+            return False
+        if previous_mode == MODE_BACKUP and new_mode != MODE_STOP:
+            new_mode, reason = MODE_STOP, "Đã hủy nhịp lùi"
+        if new_mode != MODE_STOP and now < _state["backup_lockout"]:
+            return False
+        if new_mode == MODE_BACKUP:
+            issue = _backup_check(now)
+            if issue:
+                rear_clear.value = False
+                backup_status.value = issue
+                return False
         if new_mode == MODE_AUTO and not AUTO_AVAILABLE:
             new_mode = MODE_STOP
             reason = "AUTO chưa sẵn sàng; dùng MANUAL để thu dataset"
+        if (new_mode == MODE_AUTO and follow_signs_toggle.value
+                and (_assist_factory is None or not lane_assist_toggle.value)):
+            new_mode = MODE_STOP
+            reason = "Cần bật hỗ trợ bám làn xe 5 để đi theo biển"
         _model_generation += 1
         transition_generation = _model_generation
+        _state["mode"] = MODE_STOP
+        _set_car(0.0, 0.0, reassert_neutral=True)
+        rear_clear.value = False
+        _state["backup_confirmed"] = None
+        _state["backup_deadline"] = None
+        _state["rescan_until"] = 0.
+        _state["neutral_since"] = time.monotonic()
+        if previous_mode == MODE_BACKUP:
+            _state["backup_lockout"] = _state["neutral_since"] + .65
+            _state["rescan_until"] = _state["neutral_since"] + 5.
+            backup_status.value = "Xe về STOP. Kiểm tra vị trí và ảnh mới trước khi bấm AUTO."
+        elif new_mode == MODE_STOP and "opposite_lane" in reason:
+            backup_status.value = "Vạch vàng nằm bên phải xe. Đặt lại xe giữa làn phải trước khi AUTO."
+        elif new_mode == MODE_STOP and any(word in reason for word in (
+                "corner_lost", "corner_blocked", "corner_tight", "sign_post_ahead",
+                "corner_unverified", "perimeter_unverified", "junction_unverified")):
+            backup_status.value = "Thiếu khoảng trống hoặc mất góc đảo. Kiểm tra xe và phía sau trước khi lùi."
+        else:
+            backup_status.value = ""
+        _lane_assist = (_assist_factory(follow_signs=follow_signs_toggle.value) if new_mode == MODE_AUTO
+                        and _assist_factory is not None and lane_assist_toggle.value else None)
         _state["mode"] = new_mode
-        _set_car(0.0, 0.0)
+        _sync_record_mode(new_mode)
         _state["last_command_time"] = time.monotonic()
+        if new_mode == MODE_BACKUP:
+            _state["backup_deadline"] = _state["last_command_time"] + BACKUP_DURATION
         if drive_controller is not None:
             drive_controller.reset(initial_throttle=0.0)
         _state["instability_count"] = 0
@@ -1594,11 +1884,23 @@ def _set_mode(new_mode, reason="", expected_generation=None, require_stale_comma
             extra = "tay cầm đang điều khiển"
         else:
             extra = "hãy kích hoạt tay cầm"
-    elif new_mode == MODE_AUTO:
-        if float(auto_max_throttle.value) <= 0.0:
+    elif new_mode in (MODE_AUTO, MODE_BACKUP):
+        with _state_lock:
+            if transition_generation != _model_generation:
+                return False
+            if (_assist_factory is not None and auto_record_toggle.value
+                    and not _record["active"]):
+                _start_recording()
+        if new_mode == MODE_BACKUP:
+            extra = "Lùi thẳng một nhịp · STOP để hủy"
+        elif float(auto_max_throttle.value) <= 0.0:
             extra = "đang đứng yên; tăng Auto max throttle để chạy"
         else:
             extra = "model ONNX điều khiển góc lái và tốc độ"
+        if _assist_factory is not None and new_mode == MODE_AUTO:
+            extra += " · V10 " + ("BẬT" if _lane_assist is not None else "TẮT")
+            extra += (" · THEO BIỂN ≤ 0.12" if _lane_assist is not None and _lane_assist.signs
+                      else " · Theo biển TẮT")
     else:
         extra = reason or "xe đã dừng"
     _update_mode_status(extra)
@@ -1621,16 +1923,24 @@ def _on_auto(button=None):
 
 
 def _watchdog_worker(stop_event):
-    while not stop_event.wait(0.1):
+    while not stop_event.wait(.02):
         with _state_lock:
             if stop_event is not _watchdog_stop:
                 return
+            now = time.monotonic()
+            backup_stop = (_backup_stop_reason(now) if _state["mode"] == MODE_BACKUP else "")
+            confirmed = _state["backup_confirmed"]
+            if confirmed is not None and now-confirmed > 3.:
+                rear_clear.value = False
+                backup_status.value = "Xác nhận đã hết hạn. Kiểm tra lại phía sau."
             expired = (
                 not _state["shutdown"] and _state["mode"] == MODE_AUTO
                 and time.monotonic() - _state["last_command_time"] > MAX_COMMAND_GAP_SECONDS
             )
             generation = _model_generation
-        if expired:
+        if backup_stop:
+            _set_mode(MODE_STOP, backup_stop, expected_generation=generation)
+        elif expired:
             _set_mode(MODE_STOP, "watchdog_no_fresh_command",
                       expected_generation=generation, require_stale_command=True)
 
@@ -1646,7 +1956,7 @@ def _draw_common_overlay(frame, mode, steering, throttle):
         else (0, 255, 0)
     )
     cv2.putText(
-        output, "MODE: {}".format(mode), (8, 20),
+        output, "{} | {} | {}".format(mode, LIVE_BUILD, datetime.now().strftime("%H:%M:%S")), (8, 20),
         cv2.FONT_HERSHEY_SIMPLEX, 0.50, mode_color, 1,
     )
     cv2.putText(
@@ -1660,7 +1970,7 @@ def _draw_common_overlay(frame, mode, steering, throttle):
         (8, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 255, 255), 1,
     )
     if _record["active"]:
-        cv2.circle(output, (212, 12), 6, (0, 0, 255), -1)
+        cv2.circle(output, (output.shape[1] - 16, 14), 6, (0, 0, 255), -1)
     return output
 
 
@@ -1674,8 +1984,10 @@ def _on_camera_frame(change):
     raw_frame = raw_frame.copy()
     _state["last_raw_frame"] = raw_frame
     with _state_lock:
+        _state["camera_stamp"] = frame_now
         mode = _state["mode"]
         active_backend = backend
+        lane_assist = _lane_assist
         generation = _model_generation
     frame_timestamp = datetime.now().isoformat(timespec="milliseconds")
     _state["frame_sequence"] += 1
@@ -1709,17 +2021,36 @@ def _on_camera_frame(change):
             raw_steering = float(prediction["steering"])
             if not np.isfinite(raw_steering):
                 raise RuntimeError("Model trả góc lái không hữu hạn")
+            cue = lane_assist.observe(raw_frame, frame_now) if lane_assist is not None else None
+            signs = lane_assist.signs if lane_assist is not None else None
             # Model work is outside the lock so STOP can invalidate it immediately.
             with _state_lock:
                 if generation != _model_generation or _state["mode"] != MODE_AUTO:
                     return
-                if time.monotonic() - frame_now > MAX_COMMAND_GAP_SECONDS:
-                    _set_mode(MODE_STOP, "inference_timeout")
-                    return
+                stop_reason = lane_assist.stop_reason if lane_assist is not None else ""
+                evidence_dir = (_record["session_dir"] if stop_reason and _record["active"]
+                                and _record["mode"] == MODE_AUTO and _record["save_stop_frame"] else None)
+            # Stop the motor before draining the recorder or writing evidence.
+            if stop_reason:
+                stopped = _set_mode(MODE_STOP, "V10 " + stop_reason + " · kiểm tra xe trước khi chạy lại",
+                                    expected_generation=generation)
+                if stopped and evidence_dir is not None:
+                    try:
+                        path = evidence_dir / ("stop_{}_{}.jpg".format(stop_reason, frame_id))
+                        if not cv2.imwrite(str(path), raw_frame):
+                            _log("Không lưu được ảnh lúc dừng")
+                    except (cv2.error, OSError) as error:
+                        _log("Không lưu được ảnh lúc dừng " + str(error))
+                return
+            if time.monotonic() - frame_now > MAX_COMMAND_GAP_SECONDS:
+                _set_mode(MODE_STOP, "inference_timeout", expected_generation=generation)
+                return
             with _state_lock:
                 if generation != _model_generation or _state["mode"] != MODE_AUTO:
                     return
                 max_throttle = float(auto_max_throttle.value)
+                if signs is not None:
+                    max_throttle = min(max_throttle, .12)
                 min_throttle = min(float(auto_min_throttle.value), max_throttle)
                 drive_controller.set_throttle_limits(min_throttle, max_throttle)
                 previous_raw = _state["policy_previous_raw"]
@@ -1765,6 +2096,11 @@ def _on_camera_frame(change):
                 else:
                     trace.clear()
                 controller_options = {"external_risk": policy_risk} if policy_mode == "active" else {}
+                if cue is not None:
+                    controller_options["steering_assist"] = lane_assist
+                    controller_options["external_risk"] = max(controller_options.get("external_risk", 0.), cue.risk)
+                    if signs is not None:
+                        controller_options["external_risk"] = max(controller_options["external_risk"], signs.risk)
                 command = drive_controller.update(
                     raw_steering,
                     dt=control_dt,
@@ -1799,7 +2135,8 @@ def _on_camera_frame(change):
                 ):
                     _state["safety_stop"] = False
                     _state["instability_count"] = 0
-                safety_stop = bool(_state["safety_stop"])
+                edge_hold = lane_assist is not None and lane_assist.hold_start
+                safety_stop = bool(_state["safety_stop"]) or edge_hold
                 if safety_stop:
                     applied_throttle = 0.0
                     steering_request = 0.0
@@ -1821,10 +2158,32 @@ def _on_camera_frame(change):
             display_frame = _draw_common_overlay(
                 raw_frame, mode, steering, throttle
             )
+            if cue is not None:
+                cv2.putText(display_frame, "JET5 V10 | {} {} {:.0%}".format(
+                    "preview" if lane_assist.preview_active else "near", cue.source, cue.risk),
+                    (8, 113), cv2.FONT_HERSHEY_SIMPLEX,
+                    .40, (0, 205, 255), 1, cv2.LINE_AA)
+            corner = signs.visible_corner if signs else None
+            if signs is not None:
+                sign_text = "SIGN {} {}  yaw {:+.0f}".format(
+                    signs.direction.upper() or "-", signs.stage, signs.yaw)
+                if signs.entry:
+                    sign_text += " " + signs.entry
+                if signs.wait_disk_until is not None:
+                    sign_text += " WAIT SIGN"
+                if signs.border_across:
+                    sign_text += " BORDER"
+                if signs.straight_hold:
+                    sign_text += " STRAIGHT HOLD"
+                if corner:
+                    sign_text += " Y{}".format(corner[1])
+                    cv2.circle(display_frame, corner, 7, (0, 230, 255), 2)
+                cv2.putText(display_frame, sign_text, (8, 136), cv2.FONT_HERSHEY_SIMPLEX,
+                            .50, (0, 255, 255), 1, cv2.LINE_AA)
             cv2.putText(
                 display_frame,
                 "Model {:+.2f}  Applied {:+.2f}  FPS {:.1f}".format(
-                    raw_steering, command.steering, control_fps,
+                    raw_steering, steering, control_fps,
                 ),
                 (8, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1,
             )
@@ -1838,7 +2197,8 @@ def _on_camera_frame(change):
             )
             if safety_stop:
                 cv2.putText(
-                    display_frame, "MODEL UNSTABLE - THROTTLE STOPPED", (8, 94),
+                    display_frame, ("V10 CHECKING EDGE" if edge_hold else
+                                    "MODEL UNSTABLE - THROTTLE STOPPED"), (8, 94),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.34, (0, 0, 255), 1,
                 )
             elif low_control_fps:
@@ -1846,7 +2206,31 @@ def _on_camera_frame(change):
                     display_frame, "LOW CONTROL FPS - SPEED LIMITED", (8, 94),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 165, 255), 1,
                 )
+            perimeter = lane_assist.perimeter if lane_assist else None
+            left_border = lane_assist.left_border if lane_assist else None
+            measured_road = perimeter or left_border
             policy_telemetry = {
+                "lane_assist": cue is not None,
+                "edge_source": cue.source if cue is not None else "",
+                "edge_risk": cue.risk if cue is not None else None,
+                "edge_preview": lane_assist.preview_active if lane_assist else "",
+                "shoulder_x46": perimeter.shoulder_x if perimeter else None,
+                "divider_x46": measured_road.divider_x if measured_road else None,
+                "left_border_x46": left_border.x if left_border else None,
+                "waiting_for_sign": signs.wait_disk_until is not None if signs else "",
+                "sign_stage": signs.stage if signs else "off",
+                "sign_direction": signs.direction if signs else "",
+                "sign_x": signs.panel.x if signs and signs.panel else "",
+                "sign_height": signs.panel.h if signs and signs.panel else "",
+                "sign_yaw_deg": signs.yaw if signs else None,
+                "turn_request": signs.request if signs else None,
+                "sign_age_ms": (1000.*(frame_now-signs.seen)
+                                if signs and signs.seen is not None else None),
+                "turn_entry": signs.entry if signs else "",
+                "border_across_exit": signs.border_across if signs else "",
+                "corner_x": corner[0] if corner else "",
+                "corner_y": corner[1] if corner else "",
+                "straight_hold": signs.straight_hold if signs else "",
                 "raw_model_steering": raw_steering, "filtered_model_steering": command.steering,
                 "target_throttle": command.target_throttle,
                 "rl_mode": policy_mode, "rl_status": policy_status,
@@ -1890,6 +2274,26 @@ def _on_camera_frame(change):
                     # A concurrent STOP may have detached/finalized this run.
                     if run is _benchmark_run:
                         raise
+        elif mode == MODE_BACKUP:
+            # Only a new camera callback can apply negative throttle. Never
+            # restart a pulse after a deadline, mode change or stalled frame.
+            with _state_lock:
+                if generation != _model_generation or _state["mode"] != MODE_BACKUP:
+                    return
+                now = time.monotonic()
+                issue = _backup_stop_reason(now)
+                if now-frame_now >= BACKUP_GAP or raw_frame.shape[:2] != (360, 640):
+                    issue = "Dừng lùi vì ảnh trễ hoặc sai kích thước"
+                if not issue:
+                    steering, throttle = _set_car(0., -.10)
+                    control_applied_time = time.monotonic()
+                    _state["last_command_time"] = control_applied_time
+            if issue:
+                _set_mode(MODE_STOP, issue, expected_generation=generation)
+                return
+            telemetry.update({"target_throttle": throttle, "sign_stage": "backup",
+                              "model_id": active_backend.manifest["model_id"]})
+            display_frame = _draw_common_overlay(raw_frame, mode, steering, throttle)
         elif mode == MODE_MANUAL:
             steering = float(car.steering)
             throttle = float(car.throttle)
@@ -1898,7 +2302,10 @@ def _on_camera_frame(change):
                 raw_frame, mode, steering, throttle
             )
         else:
-            steering, throttle = _set_car(0.0, 0.0)
+            with _state_lock:
+                if generation != _model_generation or _state["mode"] != MODE_STOP:
+                    return
+                steering, throttle = _set_car(0.0, 0.0)
             control_applied_time = time.monotonic()
             display_frame = _draw_common_overlay(
                 raw_frame, mode, steering, throttle
@@ -1923,6 +2330,14 @@ def _on_camera_frame(change):
 
         now = time.monotonic()
         if now - _state["last_preview_time"] >= 1.0 / PREVIEW_FPS:
+            if mode == MODE_STOP and now < _state["rescan_until"]:
+                # The old turn is gone. Report only what the new view shows.
+                from runtime.jet5_signs import stopped_view
+                names = stopped_view(raw_frame)
+                with _state_lock:
+                    if generation == _model_generation and not rear_clear.value:
+                        backup_status.value = "STOP · Ảnh mới sau lùi · " + names
+            _update_yolo_preview(raw_frame, frame_id, frame_now, frame_timestamp)
             if mode == MODE_AUTO:
                 _update_throttle_policy_status(active_backend, policy_status,
                                                policy_recommendation, policy_risk)
@@ -1977,6 +2392,8 @@ def _on_camera_frame(change):
 # ------------------------------------------------------------
 def shutdown_dashboard(button=None, release_camera=True):
     _set_mode(MODE_STOP, "shutdown")
+    yolo_toggle.value = False
+    yolo_toggle.disabled = True
     _watchdog_stop.set()
     watchdog_thread = globals().get("_watchdog_thread")
     if watchdog_thread is not None and watchdog_thread is not threading.current_thread():
@@ -2003,7 +2420,7 @@ def shutdown_dashboard(button=None, release_camera=True):
         except Exception:
             pass
     for button_widget in (
-        btn_stop, btn_manual, btn_auto, btn_record_start, btn_record_stop,
+        btn_stop, btn_manual, btn_auto, btn_backup, btn_record_start, btn_record_stop,
         btn_snapshot, btn_gamepad_connect, btn_shutdown,
         btn_load_model, btn_benchmark_start, btn_benchmark_finish,
         btn_benchmark_lap, btn_benchmark_sector, btn_benchmark_contact, btn_benchmark_intervention,
@@ -2034,6 +2451,8 @@ btn_camera_measure.on_click(lambda button: _camera_operation(_measure_camera_pos
 btn_stop.on_click(_on_stop)
 btn_manual.on_click(_on_manual)
 btn_auto.on_click(_on_auto)
+rear_clear.observe(_confirm_rear, names="value")
+btn_backup.on_click(lambda button: _set_mode(MODE_BACKUP))
 btn_record_start.on_click(_start_recording)
 btn_record_stop.on_click(_stop_recording)
 btn_snapshot.on_click(_save_snapshot)
@@ -2065,9 +2484,17 @@ auto_panel = widgets.VBox([
         )
     ),
     auto_max_throttle, auto_min_throttle, steering_rate_selector,
+    lane_assist_toggle, follow_signs_toggle, auto_record_toggle,
+    widgets.HTML("<b>Lấy lại tầm nhìn khi STOP</b> · Camera trước không thấy phía sau. "
+                 "Mỗi lần xác nhận chỉ cho lùi thẳng một nhịp, ga −0.10 trong khoảng 0.45 giây. "
+                 "Xe dừng lại và chờ bạn bấm AUTO."),
+    widgets.HBox([rear_clear, btn_backup]), backup_status,
     widgets.HBox([shadow_floor_preset, btn_apply_shadow_floor]),
     widgets.HTML(
-        "<p><b>Safety:</b> chỉ cắt ga khi model dao động rất mạnh {} frame; "
+        "<p>Đi theo biển dùng camera trực tiếp. YOLO nền chỉ ghi log và hiển thị. "
+        "V10 đánh dấu góc đảo đang theo dõi bằng vòng tròn vàng. "
+        "Xe dừng hẳn sau 4 khung liên tiếp xác nhận dải đỏ hoặc đảo gạch chéo. "
+        "Khi model dao động mạnh {} frame, xe tạm cắt ga và "
         "tự chạy lại sau {} frame ổn định; "
         "control dưới {:.0f} FPS sẽ khóa ga ở mức tối thiểu.</p>".format(
             MODEL_INSTABILITY_STOP_FRAMES,
@@ -2140,6 +2567,7 @@ tabs.set_title(5, "Góc camera")
 camera_panel = widgets.VBox([
     widgets.HTML("<h3>📷 Camera live</h3>"),
     camera_view, camera_status, telemetry_status,
+    yolo_toggle, yolo_status, yolo_view,
 ])
 dashboard = widgets.VBox([
     widgets.HTML(

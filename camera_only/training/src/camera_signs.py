@@ -87,7 +87,7 @@ def _class_names(metadata):
 
 
 class SignDetector:
-    def __init__(self, model, confidence=0.35, providers=None):
+    def __init__(self, model, confidence=0.35, providers=None, threads=2):
         import onnxruntime as ort
 
         self.confidence = confidence
@@ -96,7 +96,9 @@ class SignDetector:
         if missing:
             raise ValueError("Unavailable ONNX Runtime provider(s): {}".format(", ".join(sorted(missing))))
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
+        options.intra_op_num_threads = threads
+        if threads == 1:
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.session = ort.InferenceSession(str(model), sess_options=options, providers=providers)
         if self.session.get_providers()[0] != providers[0]:
             raise RuntimeError("ONNX Runtime could not initialize {}".format(providers[0]))

@@ -72,6 +72,11 @@ def cruise():
     assert controller.step(frame*0,mask*0,mask*0,[],3.4).speed == 0.
     assert controller.step(frame,mask,mask,[],3.6).speed == .12
     assert controller.step(frame,mask,mask,[],4.2).speed == .12
+    glare = frame.copy()
+    glare[275:338,220:420] = 250
+    result = controller.step(glare,mask,mask,[],4.4)
+    assert result.speed == .08 and controller.diagnostics['path_glare_fraction'] >= .18
+    assert 'floor_glare' in controller.diagnostics['cruise_blockers']
     print('Cruise reaches 0.50 with a ramp and slows or stops at a junction, blank frame or frame gap')
 
 
@@ -98,7 +103,7 @@ def preview():
         cfg=root/'config.json'
         cfg.write_text(json.dumps(CFG),encoding='utf8')
         argv=['camera_drive_r5.py','--compare-v4','--tee','right','--speed','0.08',
-              '--calibration',str(cfg)]
+              '--calibration',str(cfg),'--capture-every','1']
         with patch.dict(sys.modules,deps), patch.object(drive,'ROOT',root), patch.object(sys,'argv',argv), \
                 patch.object(drive.time,'monotonic',side_effect=lambda:clock[0]), \
                 patch.object(drive,'motor_process',side_effect=AssertionError('Motor called')) as motor:
@@ -107,7 +112,8 @@ def preview():
         folder=next((root/'records').glob('camera_only_*'))
         rows=[json.loads(row) for row in (folder/'decisions.jsonl').read_text(encoding='utf8').splitlines()]
         assert len(rows)==4 and all(r['motor_packet'] is None and not r['armed'] for r in rows)
-        assert all('shadow_clean' in r and r['planner_revision']==5 and r['r5_revision']==6 for r in rows)
+        assert all('shadow_clean' in r and r['planner_revision']==5 and r['r5_revision']==drive.R5_REVISION for r in rows)
+        assert all(r['capture_every']==1 and ('capture_reason' in r or 'snapshot_skipped' in r) for r in rows)
         assert [r['status'] for r in rows]==['tee_confirm']+['turning']*3
         assert (folder/'grid.png').exists()
         review(folder)
@@ -380,10 +386,20 @@ def nearest_lane_sign():
     assert Junction.candidate(view,[side,far,close],(480,640,3),lane,True)[:2] == ('turn_left_only',-1)
     assert Junction.candidate(view,[side],(480,640,3),lane,True) is None
     assert Junction.candidate(view,[close],(480,640,3),None,True) is None
+    veto = sign(.43,.70,'no_entry')
+    assert Junction.candidate(view,[close,veto],(480,640,3),lane,True)[:2] == ('turn_left_only',-1)
+    assert Junction.candidate(view,[close,veto],(480,640,3),lane,True,held_side=1)[:2] == ('no_entry',1)
     g = TurnGuard(view)
     left = ('turn_left_only',-1,.14,.56)
     right = ('turn_right_only',1,.13,.40)
     prohibited = ('no_entry',1,.37,.39)
+    junction = Junction()
+    junction.observe(.1,left)
+    junction.observe(.2,None)
+    junction.observe(.3,left)
+    assert junction.rule is None
+    junction.observe(.4,left)
+    assert junction.rule == left
     g.entry = (0.,-1,'seek')
     g.approach_m = .14
     assert not g.observe(right,.2,left,nearest=True)
@@ -432,6 +448,34 @@ def saved_sign_conflict(archive):
     print('115334 saved images: left arrow, reflection, bounded crossing approach and stop verified')
 
 
+def saved_lost_mouth(archive):
+    # Sparse saved images. Repeat each still just to exercise the observation
+    # gate, then feed no visible evidence or consume the approach allowance.
+    with zipfile.ZipFile(archive) as bundle:
+        rows = {r['frame']:r for r in map(json.loads,bundle.read('decisions.jsonl').splitlines())}
+        config = json.loads(bundle.read('camera_ground.json'))
+        for number in (2, 22, 41, 65, 82, 87, 93, 114):
+            row = rows[number]
+            frame = cv2.imdecode(np.frombuffer(bundle.read(row['stop_image']), np.uint8), cv2.IMREAD_COLOR)
+            mask = cv2.imdecode(np.frombuffer(bundle.read(row['stop_mask']), np.uint8), cv2.IMREAD_COLOR)
+            ctl = LaneController(config,.50,variant='r5',tee='right')
+            ctl.junction.rule, ctl.junction.last_sign = tuple(row['rule']), .9
+            if row['status'] == 'entry_lost':
+                ctl.guard.entry = (.5,-1,'gate')
+                ctl.guard.last_t = .5
+                ctl.guard.approach_m = .11
+            for at in (1., 1.25, 1.50):
+                decision = ctl.step(frame, mask[:, :, 0]>0, mask[:, :, 1]>0, None, at)
+            assert decision.status == 'approach_branch' and 0. < decision.speed <= .06
+            assert abs(decision.steering) <= .075 and ctl.guard.side == 0
+            assert ctl.junction.rule[:2] == ('turn_left_only', -1)
+            ctl.guard.approach_m = .22
+            assert ctl.step(frame, mask[:, :, 0]>0, mask[:, :, 1]>0, None, 1.75).speed == 0.
+            blank = np.zeros_like(mask[:, :, 0])
+            assert ctl.step(np.zeros_like(frame), blank, blank, None, 2.).speed == 0.
+    print('121041 stills: 8/8 bounded approaches, with stops at budget and on blank input')
+
+
 if __name__=='__main__':
     if not __debug__:
         raise RuntimeError('Tests require Python without -O')
@@ -440,6 +484,7 @@ if __name__=='__main__':
     parser.add_argument('--motor-record', type=Path)
     parser.add_argument('--entry-record', type=Path)
     parser.add_argument('--sign-record', type=Path)
+    parser.add_argument('--mouth-record', type=Path)
     args = parser.parse_args()
     packets()
     manual_checks()
@@ -457,3 +502,5 @@ if __name__=='__main__':
         saved_incomplete_entry(args.entry_record)
     if args.sign_record:
         saved_sign_conflict(args.sign_record)
+    if args.mouth_record:
+        saved_lost_mouth(args.mouth_record)

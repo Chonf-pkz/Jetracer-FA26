@@ -1,0 +1,86 @@
+{
+  "svg": "assets/JetRacer_ReferenceLayout_7x3m_60_40cm.svg",
+  "board_width_override_m": null,
+  "texture_px_per_m": 480,
+  "dt_s": 0.1,
+  "physics_substeps": 4,
+  "max_seconds": 25,
+  "vehicle": {
+    "width_m": 0.18,
+    "front_m": 0.215,
+    "rear_m": 0.035,
+    "wheelbase_m": 0.18,
+    "min_radius_m": 0.42,
+    "speed_limit_mps": 0.45,
+    "motor_tau_s": 0.15,
+    "steering_tau_s": 0.10,
+    "steering_delay_s": 0.10
+  },
+  "camera": {
+    "width": 160,
+    "height": 90,
+    "height_m": 0.17,
+    "forward_m": 0.19,
+    "right_m": 0.0,
+    "pitch_down_deg": 6.0,
+    "yaw_right_deg": 0.0,
+    "roll_deg": 0.0,
+    "horizontal_fov_deg": 78.0,
+    "intrinsics_normalized": null,
+    "distortion": [0, 0, 0, 0, 0]
+  },
+  "camera_mount": {
+    "train_offsets_deg": {
+      "pitch_down_deg": [-6.0, 7.0],
+      "yaw_right_deg": [-8.0, 8.0],
+      "roll_deg": [-5.0, 5.0]
+    },
+    "nominal_probability": 0.125,
+    "evaluation_offsets_deg": {
+      "pitch_up": {"pitch_down_deg": -7.0},
+      "pitch_down": {"pitch_down_deg": 8.0},
+      "left_lean": {"pitch_down_deg": 7.0, "yaw_right_deg": -10.0, "roll_deg": -6.0},
+      "right_lean": {"pitch_down_deg": -6.0, "yaw_right_deg": 10.0, "roll_deg": 6.0}
+    }
+  },
+  "sign": {
+    "diameter_m": 0.103,
+    "center_height_m": 0.108,
+    "plate_depth_m": 0.005,
+    "base_size_m": 0.09,
+    "base_thickness_m": 0.005,
+    "stem_width_m": 0.012
+  },
+  "signal": {
+    "half_span_m": 0.34,
+    "frame_height_m": 0.39,
+    "lens_height_m": 0.29,
+    "lens_diameter_m": 0.045,
+    "roadside_offset_m": 0.265,
+    "post_size_m": 0.023,
+    "phases": [["red", 12.0], ["dark", 2.0], ["green", 10.0]]
+  },
+  "steering_stage": {
+    "recovery_offsets_deg": {
+      "pitch_down_deg": [-9.0, 10.0],
+      "yaw_right_deg": [-13.0, 13.0],
+      "roll_deg": [-8.0, 8.0]
+    },
+    "train": ["a_straight", "north_outer_east"],
+    "heldout": ["b_straight_glare", "north_outer_west"],
+    "extra_train_scenarios": {
+      "south_outer_east": {"split":"train","approach":"east","perimeter":"south","lane_mode":"two_way","lighting":1.05},
+      "south_outer_west": {"split":"train","approach":"west","perimeter":"south","lane_mode":"one_way","lighting":0.91}
+    }
+  },
+  "scenarios": {
+    "a_straight": {"split":"train","junction":"A","approach":"east","turn":"straight","lighting":1.0},
+    "a_left": {"split":"train","junction":"A","approach":"east","turn":"left","lighting":0.9,"forbidden":"right"},
+    "a_right_signal": {"split":"train","junction":"A","approach":"east","turn":"right","lighting":1.06,"signal_offset_s":9.0,"forbidden":"straight"},
+    "north_outer_east": {"split":"train","lane_mode":"two_way","approach":"east","lighting":0.98,"clutter":[[4.7,-0.37,0.6,0.2,0.45,[127,133,149]]]},
+    "b_straight_glare": {"split":"heldout","junction":"B","approach":"west","turn":"straight","lighting":0.82,"glare":[[5.05,1.5,0.72,0.21,0.52]],"signal_offset_s":8.5,"sign_offset_m":0.15},
+    "b_left_signal": {"split":"heldout","junction":"B","approach":"west","turn":"left","lighting":0.9,"signal_offset_s":6.0,"forbidden":"right","sign_offset_m":0.10},
+    "b_right_clutter": {"split":"heldout","junction":"B","approach":"west","turn":"right","lighting":1.12,"forbidden":"straight","clutter":[[5.2,3.38,1.1,0.34,0.85,[97,102,140]]]},
+    "north_outer_west": {"split":"heldout","lane_mode":"two_way","approach":"west","lighting":0.88,"glare":[[1.25,0.4,0.55,0.17,0.45]],"clutter":[[-0.55,1.1,0.45,0.85,0.65,[151,122,106]]]}
+  }
+}

@@ -1,6 +1,6 @@
 # Camera-only Smart City
 
-JetRacer Nano chạy bám viền cam, chọn nhánh theo biển và giám sát góc quay bằng camera. Điểm vào hiện tại là R5 revision 6. ROS Melodic cấp lệnh motor và ghi odometry để phân tích sau lượt thử.
+JetRacer Nano chạy bám viền cam, chọn nhánh theo biển và giám sát góc quay bằng camera. Điểm vào hiện tại là R5 revision 7. ROS Melodic cấp lệnh motor và ghi odometry để phân tích sau lượt thử. [Phân tích lượt 121041](jetson/r5_offline/reports/121041.md)
 
 | Thư mục | Nội dung |
 | --- | --- |

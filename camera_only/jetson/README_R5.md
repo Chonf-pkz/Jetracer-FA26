@@ -4,6 +4,16 @@ Gói thử cho sa bàn một làn rộng 60 cm có hai viền cam. Cài cạnh b
 
 **Hãy bắt đầu ở chế độ so sánh, động cơ tắt.** R5 chưa được xác minh trên Jetson hay trên xe. Bộ kiểm tra chỉ xét các biên đã nhận ra trên ảnh và một số điểm thân xe. Xe có thể lọt biên khi mất vạch, sai phép chiếu, trượt bánh hoặc trễ cơ cấu. Phần này chưa xử lý chướng ngại vật, đèn giao thông hay chọn làn phải trên đường hai chiều. Chỉ cho phép lùi tay riêng sau khi đã thoát tự lái.
 
+## R5 revision 7 · Tiếp cận khi vạch hoặc cửa rẽ khó thấy
+
+Lượt `121041` đứng nhiều nhất khi đã thấy biển trái nhưng chưa đủ bằng chứng cửa rẽ. R5 đọc lại nhóm vạch ngang giữa làn trên ảnh gốc và đối chiếu trong hệ tọa độ mặt sàn. Khi vạch nhất quán, xe có thể chỉnh nhẹ và tiến tối đa 0,06 m/s nếu cung hiện tại đủ trống và vạch mép còn hỗ trợ. Khi đã xác nhận cửa rồi mất dấu, xe được dùng tối đa 6 cm theo tích phân lệnh để tìm lại cửa trong ngân sách tiếp cận đang còn. Dừng khi hết quãng, khi mất vạch, hoặc khi không có cung hợp lệ. Chỉ vào cua khi cửa và cung rẽ được xác nhận lại. [Đối chiếu ảnh và log 121041](r5_offline/reports/121041.md)
+
+Kiểm tra trước trên Jetson với motor tắt. `--capture-every 1` ghi ảnh và mask theo từng quyết định khi hàng đợi còn chỗ. `snapshot_skipped` cho biết khung không lưu được vì hàng đợi đầy. Dùng tùy chọn này trong lượt ngắn để xem vạch, biển và chuyển trạng thái.
+
+```bash
+python3 camera_drive_r5.py --tee right --speed 0.08 --capture-every 1
+```
+
 ## R5 revision 6 · Biển gần nhất trong làn
 
 Xem [đối chiếu lượt 115334](r5_offline/reports/115334.md). Log ghi `r5_revision=6` và kết quả `perception.nearest_lane_sign` trên các khung quét biển. Trước khi rẽ, chọn biển gần nhất theo chân biển trong hành lang của làn đang bám. Nếu đổi biển, yêu cầu hai quan sát nhất quán. Khi đến ngã tư, kiểm hai lần thấy vạch và quét lại cung trước khi tiến thêm ở tối đa 0,06 m/s. Hết quãng tiếp cận hoặc thiếu bằng chứng thì dừng.

@@ -1,6 +1,6 @@
 param(
     [string]$JetsonHost = 'jetson@jetracer-2',
-    [ValidateRange(1, 1000)][int]$Revision = 6,
+    [ValidateRange(1, 1000)][int]$Revision = 7,
     [string]$Desktop = [Environment]::GetFolderPath('Desktop')
 )
 
@@ -21,7 +21,7 @@ installed = root / "camera_drive_r5.py"
 revision = "missing"
 if installed.is_file():
     source = installed.read_text(encoding="utf-8", errors="replace")
-    match = re.search(r"\br5_revision\s*=\s*(\d+)", source)
+    match = re.search(r"\b(?:R5_REVISION|r5_revision)\s*=\s*(\d+)", source)
     revision = match.group(1) if match else "unknown"
 
 seen = []

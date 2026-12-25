@@ -190,6 +190,7 @@ class AdaptiveDriveController:
         dt=None,
         confidence=None,
         external_risk=0.0,
+        steering_assist=None,
     ):
         """Produce the next steering/throttle command.
 
@@ -201,6 +202,7 @@ class AdaptiveDriveController:
                 steering-only model has no confidence output, so this may be
                 left as ``None``; temporal instability remains active.
             external_risk: Optional geometric curve/edge risk in ``[0, 1]``.
+            steering_assist: Optional camera-specific correction before the slew limiter.
         """
         now = time.monotonic()
         if dt is None:
@@ -258,6 +260,10 @@ class AdaptiveDriveController:
             self.straight_time_constant * (1.0 - curve_demand)
             + self.corner_time_constant * curve_demand
         )
+        if steering_assist is not None:
+            desired_steering, steering_tau = steering_assist.adjust(
+                desired_steering, self._steering, steering_tau
+            )
         filtered_steering = self._ema(
             self._steering, desired_steering, dt, steering_tau
         )

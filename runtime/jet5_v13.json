@@ -1,0 +1,27 @@
+{
+  "search_enabled": true,
+
+  "sign_beside_m": 0.50,
+  "sign_beyond_m": 0.95,
+  "far_tip_max_m": 0.90,
+  "tip_horizon_span": 3.0,
+  "far_tip_hits": 4,
+  "far_tip_behind_m": 0.10,
+  "inner_road_max_side_m": 0.345,
+
+  "look_sign_m": 0.75,
+  "look_sign_outer_m": 0.45,
+  "look_step_m": 0.35,
+  "look_after_m": 0.15,
+  "look_back_m": 0.30,
+  "look_back_s": 2.0,
+  "look_back_speed_mps": 0.195,
+  "look_steer": 0.35,
+  "look_peek_m": 0.20,
+  "look_enough_z_m": 0.18,
+  "look_limit": 3,
+
+  "yaw_wait_s": 0.20,
+  "yaw_reckon_s": 1.20,
+  "yaw_reckon_gain": 0.80
+}

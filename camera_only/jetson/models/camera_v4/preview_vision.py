@@ -131,9 +131,12 @@ def has_no_entry_bar(frame, bbox):
     # Look for one bright strip with red areas on both sides. The relative
     # measures accommodate the camera's pink cast and avoid isolated glare.
     x0, y0, x1, y1 = (int(round(x)) for x in bbox)
-    face = frame[y0:y1, x0:x1]
-    if min(face.shape[:2]) < 8:
+    height, width = frame.shape[:2]
+    x0, x1 = max(0, x0), min(width, x1)
+    y0, y1 = max(0, y0), min(height, y1)
+    if x1-x0 < 8 or y1-y0 < 8:
         return False
+    face = frame[y0:y1, x0:x1]
     face = cv2.resize(face, (48, 48), interpolation=cv2.INTER_LINEAR)
     blue, green, red = cv2.split(face.astype(np.int16))
     gray = cv2.cvtColor(face, cv2.COLOR_BGR2GRAY).astype(np.int16)
@@ -194,10 +197,18 @@ def add_no_entry_candidates(frame, signs):
                 continue
             bbox = [x * frame_w / width, y * frame_h / height,
                     (x + w) * frame_w / width, (y + h) * frame_h / height]
-            if any(_iou(bbox, entry["bbox"]) > .4 for entry in signs):
+            if any(entry['class'] == 'no_entry' and _iou(bbox, entry['bbox']) > .4 for entry in signs):
                 continue
             if not has_no_entry_bar(frame, bbox):
                 continue
+            # A confirmed red disk with a white bar can resolve a conflicting
+            # model arrow on the same face. Preserve nearby, separate signs.
+            same_face = [entry for entry in signs if _iou(bbox, entry['bbox']) > .60]
+            if any(entry.get('source') == 'arrow' for entry in same_face):
+                continue
+            if any(.4 < _iou(bbox, entry['bbox']) <= .60 for entry in signs):
+                continue
+            signs[:] = [entry for entry in signs if _iou(bbox, entry['bbox']) <= .60]
             signs.append({"class": "no_entry", "bbox": bbox, "source": "color"})
     return signs
 

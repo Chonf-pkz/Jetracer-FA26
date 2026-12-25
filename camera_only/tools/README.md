@@ -3,10 +3,10 @@
 Sau khi dừng xe bằng Ctrl+C và chương trình thoát, mở PowerShell Windows từ `camera_only/`.
 
 ```powershell
-.\tools\download_r5_log.ps1 -Revision 6
+.\tools\download_r5_log.ps1 -Revision 7
 ```
 
-Script đóng gói lượt có motor mới nhất đúng revision từ `/home/jetson/Dekisugi/records`, tải ZIP về Desktop và kiểm tra SHA256. Dùng `-JetsonHost` để đổi đích và `-Desktop` để đổi thư mục nhận. Nếu PowerShell hạn chế chạy file script, dùng `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '.\tools\download_r5_log.ps1'))) -Revision 6`.
+Script đóng gói lượt có motor mới nhất đúng revision từ `/home/jetson/Dekisugi/records`, tải ZIP về Desktop và kiểm tra SHA256. Dùng `-JetsonHost` để đổi đích và `-Desktop` để đổi thư mục nhận. Nếu PowerShell hạn chế chạy file script, dùng `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '.\tools\download_r5_log.ps1'))) -Revision 7`.
 
 Giải nén ZIP ra thư mục riêng rồi kiểm tra log. Ví dụ sau dùng thư mục `C:/logs/lane-run` đã giải nén.
 

@@ -239,6 +239,14 @@ def orange_support(frame, raw_mask, refined_mask, chroma=False, clean=False, dia
     blue, green, red = cv2.split(small.astype(np.int16))
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     hue, saturation = hsv[:, :, 0], hsv[:, :, 1]
+    if floor_filter and diagnostics is not None:
+        clipped = ((hsv[:, :, 2] >= 238) & (saturation <= 48)).astype(np.uint8)
+        clipped[:100] = 0
+        # A broad saturated patch removes usable floor detail. A thin white
+        # crosswalk should still count as an observed surface.
+        glare = cv2.morphologyEx(clipped, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8))
+        if glare.any():
+            diagnostics['_glare_mask'] = glare
     warm = (hue <= 20) | (hue >= 165)
     near_raw = cv2.dilate(raw.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     contrast = red - green
@@ -264,7 +272,7 @@ def orange_support(frame, raw_mask, refined_mask, chroma=False, clean=False, dia
     return valid[ids]
 
 
-def crossing_targets(view, frame, paint):
+def crossing_targets(view, frame, paint, recover_center=False):
     """Look for a series of parallel white bars at an entrance to a lane."""
     image = cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA)
     lightness = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -284,8 +292,9 @@ def crossing_targets(view, frame, paint):
             continue
         heading = math.radians(angle + (90. if sizes[1] > sizes[0] else 0.))
         bars.append(((cx, cy), (math.cos(heading), math.sin(heading))))
-    if len(bars) < 4:
-        return {}
+    if not 4 <= len(bars) <= 180:
+        center = center_stripes(view, lightness, hsv[:, :, 1]) if recover_center else None
+        return {0: center} if center is not None else {}
     centers, axes = (np.asarray(item, dtype=np.float32) for item in zip(*bars))
     delta = centers[None, :, :] - centers[:, None, :]
     parallel = np.abs(axes @ axes.T) > .90
@@ -310,7 +319,48 @@ def crossing_targets(view, frame, paint):
             previous = found.get(branch)
             if previous is None or previous[2] < len(group):
                 found[branch] = (float(x), float(y), len(group))
+    if recover_center and 0 not in found:
+        center = center_stripes(view, lightness, hsv[:, :, 1])
+        if center is not None:
+            found[0] = center
     return found
+
+
+def center_stripes(view, lightness, saturation):
+    """Confirm a repeated central crossing before small bars disappear in BEV."""
+    ridge = cv2.subtract(lightness, cv2.blur(lightness, (15, 13)))
+    bright = ((lightness >= 106) & (saturation <= 128) & (ridge >= 19)).astype(np.uint8)
+    bright[:102] = 0
+    contours = cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    if len(contours) > 350:
+        return None
+    pixels = []
+    for contour in contours:
+        (x, y), (a, b), angle = cv2.minAreaRect(contour)
+        length, width = max(a, b), min(a, b)
+        if not (4 <= length <= 30 and 1 <= width <= 9 and length >= 1.40*width
+                and cv2.contourArea(contour) >= .40*width*length):
+            continue
+        direction = math.radians(angle + (90 if b > a else 0))
+        if abs(math.sin(direction)) >= .52:
+            pixels.append((x/320, y/240))
+    if len(pixels) < 6:
+        return None
+    ground = view.project(pixels)
+    ground = ground[(np.abs(ground[:, 0]) <= .30) & (ground[:, 1] >= .26) & (ground[:, 1] <= .68)]
+    groups = []
+    for _, depth in ground:
+        match = ground[np.abs(ground[:, 1]-depth) <= .038]
+        if len(match) < 6:
+            continue
+        x = np.sort(match[:, 0])
+        gaps = np.diff(x)
+        if x[0] <= -.08 and x[-1] >= .08 and np.count_nonzero((gaps >= .016) & (gaps <= .085)) >= 5:
+            groups.append((len(x), -float(np.ptp(match[:, 1])), float(np.median(x)), float(np.median(match[:, 1]))))
+    if not groups:
+        return None
+    count, _, x, y = max(groups)
+    return (x, y, count)
 
 
 def lane_bands(view, paint):
@@ -500,7 +550,7 @@ class Junction:
         self.seen_turn = False
 
     @staticmethod
-    def candidate(view, signs, shape, lane=None, in_lane_only=False):
+    def candidate(view, signs, shape, lane=None, in_lane_only=False, held_side=None):
         height, width = shape[:2]
         positions = []
         if in_lane_only and lane is None:
@@ -548,6 +598,10 @@ class Junction:
             return None
         first = positions[0]
         if in_lane_only:
+            if held_side is not None:
+                blocking = next((row for row in positions if row[2:4] == ('no_entry', held_side)), None)
+                if blocking is not None:
+                    return blocking[2:]
             return first[2:]
         if any(other[1:3] != first[1:3] and other[0]-first[0] < .12 for other in positions[1:]):
             return ("ambiguous", None, 0., first[-1])
@@ -555,11 +609,12 @@ class Junction:
 
     def observe(self, now, observation):
         if observation is None:
+            self.pending, self.votes = None, 0
             return
         key = observation[:2]
         same = (self.pending is not None and self.pending[:2] == key
-                and self.observed_at is not None and now-self.observed_at <= .85
-                and abs(self.pending[2]-observation[2]) < .25)
+                and self.observed_at is not None and 0. < now-self.observed_at <= .85
+                and math.hypot(self.pending[2]-observation[2], self.pending[3]-observation[3]) < .25)
         self.votes = self.votes + 1 if same else 1
         self.pending, self.observed_at = observation, now
         if self.votes >= 2 and (self.committed is None or key == self.rule[:2]):
@@ -649,7 +704,7 @@ class LaneController:
         return np.max(np.hypot(arcs.x[:, samples] - (c*x-s*y),
                                arcs.y[:, samples] - (s*x+c*y)), axis=1)
 
-    def _single_edge_paths(self, now, travel, paired, model_mask):
+    def _single_edge_paths(self, now, travel, paired, model_mask, approach=False):
         """Find slow, immediate paths parallel to a rail still visible now."""
         arcs = self.arcs
         immediate = arcs.delay == 0.
@@ -664,11 +719,12 @@ class LaneController:
         width = self.view.width / 2.
         residual = np.full(len(travel), np.inf)
         for distances, rays in zip(arcs.side_distances, (arcs.left,arcs.right)):
-            close = (np.abs(distances-width) <= .105) & arcs.usable_samples
+            tolerance = .15 if approach else .105
+            close = (np.abs(distances-width) <= tolerance) & arcs.usable_samples
             # On cold start, require four consistent samples and verify that
             # the segmentation also sees the edge. History only reduces the
             # count; it cannot provide evidence in an empty current frame.
-            count = 3 if recent else 4
+            count = 3 if recent or approach else 4
             candidates = np.flatnonzero(options & (close.sum(axis=1) >= count))
             if not candidates.size:
                 continue
@@ -679,7 +735,7 @@ class LaneController:
                 if not stable.any():
                     continue
                 indexes = candidates[stable]
-                if not recent:
+                if not recent or approach:
                     if model_mask is None:
                         continue
                     clean_rays = tuple(axis[indexes,span] for axis in rays)
@@ -834,11 +890,20 @@ class LaneController:
                                clean=self.variant in ("clean","clean_prev","clean_r2", "clean_r3"), diagnostics=removed,
                                previous=self.variant == "clean_prev", cast_filter=self.variant == "clean",
                                floor_filter=guard is not None)
+        extra = removed.pop("_extra", None)
+        glare = removed.pop('_glare_mask', None)
+        if self.visible_by_shape is None:
+            image_roi = np.ones((240, 320), np.uint8)
+            image_roi[:100] = 0
+            self.visible_by_shape = self.view.raster(image_roi)
+        close_kernel = np.ones((5, 5), np.uint8)
+        road = cv2.morphologyEx(self.view.raster(paint), cv2.MORPH_CLOSE, close_kernel)
         bars={}
         if guard is not None and signs:
-            base_road = cv2.morphologyEx(self.view.raster(paint),cv2.MORPH_CLOSE,np.ones((5,5),np.uint8))
-            initial_lane = lane_bands(self.view,base_road)
-            obs = self.junction.candidate(self.view, signs, frame.shape, initial_lane, in_lane_only=True)
+            initial_lane = lane_bands(self.view, road)
+            held_side = guard.side or (guard.entry[1] if guard.entry else None)
+            obs = self.junction.candidate(self.view, signs, frame.shape, initial_lane,
+                                          in_lane_only=True, held_side=held_side)
         if guard is not None and signs is not None:
             if obs is not None:
                 self.last_sign_seen = now
@@ -855,21 +920,16 @@ class LaneController:
                 # Apply the special filter only at a T or a signalled side turn.
                 use=guard.side or (rule and rule[0] in ("turn_left_only","turn_right_only"))
                 if not use:
-                    trial=cv2.morphologyEx(self.view.raster(paint),cv2.MORPH_CLOSE,np.ones((5,5),np.uint8))
-                    seen=self.view.raster(np.ones_like(paint))
-                    use=transverse(self.view,trial,seen)[0] is not None
+                    use=transverse(self.view,road,self.visible_by_shape)[0] is not None
                 if use:
                     paint,bars=alternate,marks
+                    if n_rims:
+                        road = cv2.morphologyEx(self.view.raster(paint), cv2.MORPH_CLOSE, close_kernel)
                     removed["stripe_rim_pixels"]=n_rims
         self.support = paint
-        extra = removed.pop("_extra", None)
-        paint = self.view.raster(paint)
-        paint = cv2.morphologyEx(paint, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-        if self.visible_by_shape is None:
-            image_roi = np.ones((240, 320), np.uint8)
-            image_roi[:100] = 0
-            self.visible_by_shape = self.view.raster(image_roi)
-        crossings = crossing_targets(self.view, frame, paint)
+        paint = road
+        direct = guard is not None and rule is not None and rule[0] in ('turn_left_only', 'turn_right_only')
+        crossings = crossing_targets(self.view, frame, paint, recover_center=direct and not guard.side)
         if bars:
             for direction,mark in bars.items():
                 if direction not in crossings or crossings[direction][2]<mark[2]:
@@ -913,7 +973,7 @@ class LaneController:
         if rule is None:
             self.detour_branch = None
         guarded = (guard.plan(self, paint, crossings, now, rule, viable, short, travel, paired, one,
-                              crossing, score, recent_pair, lane_bands) if guard is not None else None)
+                              crossing, score, recent_pair, lane_bands, refined) if guard is not None else None)
         rail_paths = None
         if (guard is not None and guarded is None and guard.line is None and
                 not any(key != 0 for key in crossings) and rule is None and
@@ -1099,9 +1159,17 @@ class LaneController:
         else:
             self.junction.update(now, branch, angle, paired[hit], eligible, track_detour=self.variant in ("clean", "clean_r2", "clean_r3"))
         velocity = min(self.speed, TURN_SPEED) if abs(angle) > .13 or status != "follow" or paired[hit] < 2 else self.speed
-        if status == 'follow_one_edge' or removed.get('floor_glare_wide'):
+        glare_fraction = 0.
+        if glare is not None:
+            ground_glare = self.view.raster(glare)
+            sy, sx = self.arcs.sweep
+            ahead = (self.arcs.distance >= .18) & (self.arcs.distance <= min(.54, travel[hit]))
+            if ahead.any():
+                glare_fraction = float(ground_glare[sy[hit, ahead], sx[hit, ahead]].mean())
+        self.diagnostics['path_glare_fraction'] = round(glare_fraction, 3)
+        if status == 'follow_one_edge' or removed.get('floor_glare_wide') or glare_fraction >= .18:
             velocity = min(velocity, ONE_EDGE_SPEED)
-        if guarded is not None and status == 'approach_branch':
+        if guarded is not None and (status == 'approach_branch' or (status == 'align_mouth' and guard.entry)):
             # Allow for the bridge to hold the last packet until its watchdog.
             if guard.approach_slow:
                 velocity = min(velocity,.06)
@@ -1114,7 +1182,8 @@ class LaneController:
                  and not guard.side and not guard.entry and now-self.last_sign_seen >= .75),
                 ("insufficient_paired_edges", paired[hit] >= 6 and paired[nearest] >= 6),
                 ("insufficient_clearance", visible_distance >= .60),
-                ("floor_glare", not (removed.get("floor_glare") or removed.get("floor_glare_wide"))),
+                ("floor_glare", not (removed.get("floor_glare") or removed.get("floor_glare_wide")
+                                     or glare_fraction >= .18)),
             )
             self.diagnostics["_cruise_blockers"] = [label for label, satisfied in criteria if not satisfied]
         if self.variant == "B":

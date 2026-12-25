@@ -23,6 +23,96 @@ def stopping_speed(distance, decel, delay):
                - decel * delay)
 
 
+class ReverseRecovery:
+    """Propose one straight repositioning move in the replay planner."""
+
+    def __init__(self, config):
+        self.speed = config["speed_mps"]
+        self.distance = config["distance_m"]
+        self.margin = config["rear_margin_m"]
+        self.timeout = config["timeout_s"]
+        self.max_age = config["max_sensor_age_s"]
+        limits = ((self.speed, .10), (self.distance, .15), (self.margin, .5),
+                  (self.timeout, 2.), (self.max_age, .3))
+        if not all(type(value) in (int, float) and 0 < value <= maximum for value, maximum in limits):
+            raise ValueError("Invalid shadow reverse speed, distance, clearance or time limits")
+        self.active = None
+        self.attempted = set()
+        self.recheck_since = None
+        self.wait_for_sign = False
+
+    def _hold(self, reason, frame_id):
+        self.active = None
+        self.recheck_since = frame_id
+        return _stop(reason)
+
+    def step(self, forward, rules, road_verified):
+        info = rules.get("reverse")
+        info = info if isinstance(info, dict) else {}
+        frame = rules.get("frame_id")
+        encounter = info.get("encounter_id")
+        signal = rules.get("traffic_light")
+        restricted = (not road_verified or rules.get("no_entry") is True
+                      or signal in ("red", "yellow")
+                      or (rules.get("light_required") is True and signal != "green")
+                      or (rules.get("stop_required") is True and rules.get("stop_completed") is not True))
+        if self.recheck_since is not None:
+            newer = type(frame) is int and frame > self.recheck_since
+            speed, odometry_age = info.get("speed_mps"), info.get("odometry_age_s")
+            stopped = (type(speed) in (int, float) and abs(speed) <= .02
+                       and type(odometry_age) in (int, float) and 0 <= odometry_age <= self.max_age)
+            if (newer and stopped and not restricted and info.get("recheck_complete") is True
+                    and rules.get("sign_occluded") is not True
+                    and (not self.wait_for_sign or rules.get("sign_confirmed") is True)):
+                self.recheck_since = None
+                self.wait_for_sign = False
+            else:
+                return _stop("reverse_waiting_for_recheck")
+
+        occluded = (rules.get("sign_expected") is True and rules.get("sign_occluded") is True)
+        tight = (rules.get("corner_confirmed") is True
+                 and forward["reason"] in ("turn_too_tight", "edge_clearance"))
+        if self.active is None:
+            if restricted or not (tight or occluded):
+                return forward
+            if type(encounter) is not str or not encounter or encounter in self.attempted:
+                return _stop("reverse_no_new_encounter")
+
+        names = ("time_s", "odometry_m", "speed_mps", "rear_clear_m", "scan_age_s", "odometry_age_s")
+        samples = tuple(info.get(name) for name in names)
+        fresh = (all(type(value) in (int, float) and math.isfinite(value) for value in samples)
+                 and 0 <= info["scan_age_s"] <= self.max_age
+                 and 0 <= info["odometry_age_s"] <= self.max_age)
+        usable = (not restricted and fresh and info.get("rear_corridor_confirmed") is True
+                  and type(frame) is int and frame >= 0)
+        if not usable:
+            if self.active is not None:
+                return self._hold("reverse_aborted", self.active["frame"])
+            return _stop("reverse_rear_unverified")
+
+        now, odom, speed, rear, _, _ = samples
+        if self.active is None:
+            if abs(speed) > .02 or rear < self.margin + self.distance:
+                return _stop("reverse_not_stationary_or_clear")
+            self.attempted.add(encounter)
+            self.wait_for_sign = occluded
+            self.active = dict(start=now, time=now, odom=odom, frame=frame, encounter=encounter,
+                               reason="reverse_to_reobserve_sign" if occluded else "reverse_for_tight_corner")
+        else:
+            move = self.active
+            travelled = move["odom"] - odom
+            if (encounter != move["encounter"] or not 0 < now - move["time"] <= self.max_age
+                    or frame <= move["frame"]
+                    or rear <= self.margin or not -self.speed - .02 <= speed <= .02 or travelled < -.01):
+                return self._hold("reverse_aborted", frame)
+            if travelled >= self.distance or now - move["start"] >= self.timeout:
+                return self._hold("reverse_recheck", frame)
+            move.update(time=now, frame=frame)
+        return {"reason": self.active["reason"], "direction": None,
+                "target_speed_mps": -self.speed, "steering_rad": 0.0,
+                "clear_distance_m": max(0.0, rear - self.margin)}
+
+
 class GroundPlanner:
     """Plan for one confirmed corridor in rear-axle (right, forward) metres."""
 
@@ -36,6 +126,7 @@ class GroundPlanner:
                 or self.car["max_steering_rad"] >= math.pi / 2):
             raise ValueError("Vehicle dimensions and limits must be valid positive measurements")
         self.pose_id = config["camera_pose_id"]
+        self.recovery = ReverseRecovery(config["reverse_recovery"]) if "reverse_recovery" in config else None
         image = np.asarray(config["image_points"], dtype=np.float64)
         ground = np.asarray(config["ground_points_m"], dtype=np.float64)
         if (not isinstance(self.pose_id, str) or not self.pose_id or image.ndim != 2
@@ -93,7 +184,13 @@ class GroundPlanner:
 
     def plan(self, lane, rules):
         """Return proposed commands only. Rules must be assigned to the ego lane."""
-        if not rules or rules.get("camera_pose_id") != self.pose_id or rules.get("ego_lane") is not True:
+        rules = rules or {}
+        road_verified = rules.get("camera_pose_id") == self.pose_id and rules.get("ego_lane") is True
+        forward = self._plan_forward(lane, rules, road_verified)
+        return self.recovery.step(forward, rules, road_verified) if self.recovery else forward
+
+    def _plan_forward(self, lane, rules, road_verified):
+        if not road_verified:
             return _stop("unverified_pose_or_lane")
         direction = rules.get("required_direction")
         if rules.get("no_entry") is True:

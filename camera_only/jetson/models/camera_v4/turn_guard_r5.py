@@ -14,6 +14,12 @@ ARROW_APPROACH_LIMIT_M = .22
 MAX_CROSSWALK_APPROACH_M = .38
 
 
+def glare_features(gray):
+    """Exclude patches dominated by clipped glare from floor motion matching."""
+    bright = (gray >= 234).astype(np.uint8)
+    return cv2.boxFilter(bright, cv2.CV_32F, (11, 11)) >= .45
+
+
 def transverse(view, paint, visible):
     """Find an actual central back boundary AND evidence beyond each side.
 
@@ -107,6 +113,7 @@ def floor_delta(view, old, new, dt):
     h,w = old.shape
     mask = np.zeros_like(old)
     mask[int(h*.49):int(h*.96),int(.06*w):int(.94*w)] = 255
+    mask[glare_features(old)] = 0
     a = cv2.goodFeaturesToTrack(old, 100, .012, 6, mask=mask, blockSize=5)
     if a is None or len(a)<7:
         return None
@@ -121,6 +128,13 @@ def floor_delta(view, old, new, dt):
     if back is None:
         return None
     good = (ok.ravel()!=0) & (ok2.ravel()!=0) & (np.linalg.norm((a-back.reshape(-1,1,2))[:,0],axis=1)<1.1)
+    good &= np.isfinite(b[:, 0]).all(axis=1)
+    selected = np.flatnonzero(good)
+    xy = np.rint(b[selected, 0]).astype(int)
+    in_frame = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
+    good[selected[~in_frame]] = False
+    x, y = xy[in_frame].T
+    good[selected[in_frame]] &= ~glare_features(new)[y, x]
     if good.sum()<7:
         return None
     scale = np.float32([w,h])
@@ -184,6 +198,7 @@ class TurnGuard:
         self.mouth_kind=None
         self.special_support=False
         self.approach_m=0.
+        self.gate_recovery_start_m = None
         self.approach_remaining = 0.
         self.approach_slow = False
         self.center_crosswalk = None
@@ -219,7 +234,7 @@ class TurnGuard:
                     self.expired = 'entry_frame_gap'
                 elif not self.expired and now-self.entry[0] > 7.:
                     self.expired = 'entry_unverified'
-            if self.entry and self.entry[2]=='seek' and 0.<now-self.last_t<=.55:
+            if self.entry and self.last_t is not None and 0.<now-self.last_t<=.55:
                 self.approach_m+=self.sent[0]*(now-self.last_t)
             self.sent=(0.,0.)
             self.previous = None
@@ -387,7 +402,7 @@ class TurnGuard:
                 self.exiting=False
 
     def plan(self, ctl, paint, crossings, now, rule, viable, short, travel, pairs, singles,
-             cross, score, recent, lane_fit):
+             cross, score, recent, lane_fit, refined=None):
         """Return a hard subset of the current checked arcs, or None for nominal lane following."""
         a=ctl.arcs
         immediate=a.delay==0.
@@ -410,6 +425,8 @@ class TurnGuard:
             return blank.copy(), reason, self.side or self.request
         if self.expired:
             return hold(self.expired)
+        if self.conflict_forbidden:
+            return hold('turn_prohibited_pending')
         if not self.side and rule and rule[0]=='ambiguous':
             return None
         if not self.side:
@@ -427,7 +444,8 @@ class TurnGuard:
                 self.open_votes=0
                 self.last_open=None
             gate=self.line is not None and self.line<=1.04
-            if self.entry is not None and self.entry[2] in ('gate','rule') and not gate:
+            lost_gate = self.entry is not None and self.entry[2] in ('gate','rule') and not gate
+            if lost_gate and not direct:
                 return hold('entry_lost')
             if gate:
                 # An unsigned single bend already followed by the ordinary
@@ -479,6 +497,10 @@ class TurnGuard:
                     # The rear axle has not reached the tangent. Advance only
                     # on a repeatedly observed, open and collision-checked entry.
                     self.special_support=True
+                    if self.entry is not None:
+                        self.approach_remaining = max(0., MAX_CROSSWALK_APPROACH_M-self.approach_m)
+                        if self.approach_remaining < .01:
+                            return hold('entry_blocked')
                     self.phase='align_mouth'
                     move=immediate & (np.abs(a.steer)<=.075) & (travel>=.40) & a.visible_prefix
                     score-=9.*np.abs(a.steer)
@@ -492,14 +514,13 @@ class TurnGuard:
                 if not matching_crossing and -self.request in crossings:
                     return hold('mouth_conflict')
                 center_ahead = 0 in crossings and .255 <= crossings[0][1] <= .62
-                seeking = self.entry is not None and self.entry[2] == 'seek'
-                if not (seeking or rule[3] > .575 or center_ahead or matching_crossing):
+                if not (self.entry or rule[3] > .575 or center_ahead or matching_crossing):
                     return hold('await_mouth')
-                used = self.approach_m if seeking else 0.
+                used = self.approach_m if self.entry else 0.
                 remaining = ARROW_APPROACH_LIMIT_M - used
                 stripe = crossings.get(0)
                 stripe_confirmed = False
-                if stripe is not None and abs(stripe[0]) <= .22 and stripe[1] >= .40:
+                if stripe is not None and abs(stripe[0]) <= .22 and stripe[1] >= .32:
                     prev = self.center_crosswalk
                     continuous = (prev is not None and 0. < now-prev[0] <= .60
                                   and abs(stripe[1]-prev[1]) <= .12
@@ -507,7 +528,18 @@ class TurnGuard:
                     self.center_crosswalk_votes = self.center_crosswalk_votes+1 if continuous else 1
                     self.center_crosswalk = (now,stripe[1],stripe[0])
                     stripe_confirmed = self.center_crosswalk_votes >= 2
-                if stripe_confirmed:
+                else:
+                    self.center_crosswalk = None
+                    self.center_crosswalk_votes = 0
+                if lost_gate:
+                    if self.gate_recovery_start_m is None:
+                        self.gate_recovery_start_m = used
+                    if not stripe_confirmed:
+                        return hold('entry_lost')
+                    recovered_m = max(0., used-self.gate_recovery_start_m)
+                    remaining = min(.06-recovered_m, stripe[1]-.30, remaining)
+                    self.approach_slow = True
+                elif stripe_confirmed:
                     # A repeatedly observed crossing allows a little more
                     # approach, keeping its mark ahead of the car. This still
                     # needs a fresh swept path and cannot authorize the turn.
@@ -515,8 +547,6 @@ class TurnGuard:
                     if extension > remaining:
                         remaining = extension
                         self.approach_slow = True
-                self.approach_remaining = max(0.,remaining)
-                self.checks['approach_remaining_m'] = round(self.approach_remaining,3)
                 near = immediate & (np.abs(a.steer) <= .075)
                 move = viable & near & (travel >= .40) & (pairs >= 3) & a.visible_prefix
                 if not move.any() and stripe_confirmed and recent:
@@ -525,14 +555,27 @@ class TurnGuard:
                     one_rail = ctl._single_edge_paths(now,travel,pairs,None)[0]
                     move = near & (travel >= .32) & a.visible_prefix & ((pairs >= 2) | one_rail)
                     self.approach_slow = True
+                if not move.any() and stripe_confirmed and stripe[2] >= 6 and refined is not None:
+                    # One rail may be washed out close to the car. Accept a
+                    # short correction only with fresh paint matched to the other rail.
+                    model = cv2.resize(refined.astype(np.uint8, copy=False), (320, 240),
+                                       interpolation=cv2.INTER_NEAREST)
+                    rail = ctl._single_edge_paths(now, travel, pairs, self.view.raster(model), approach=True)[0]
+                    move = near & viable & rail & (travel >= .34) & (pairs >= 1) & (singles >= 3)
+                    if move.any():
+                        remaining = min(remaining, .06-used, stripe[1]-.30)
+                        self.approach_slow = True
+                        self.checks['approach_single_rail'] = True
+                self.approach_remaining = max(0.,remaining)
+                self.checks['approach_remaining_m'] = round(self.approach_remaining,3)
                 self.checks['approach_paths'] = int(move.sum())
                 self.checks['approach_clear_m'] = round(float(travel[near].max()),3)
                 self.checks['approach_pairs'] = int(pairs[near & (travel >= .32)].max()) if (near & (travel >= .32)).any() else 0
                 if remaining < .01:
-                    return hold('await_mouth')
+                    return hold('entry_lost' if lost_gate else 'await_mouth')
                 if not move.any():
                     return hold('approach_blocked')
-                if not seeking:
+                if self.entry is None:
                     self.entry = (now, self.request, 'seek')
                     self.approach_m = 0.
                 self.phase = 'approach_branch'
@@ -642,6 +685,7 @@ class TurnGuard:
                 self.rearm=now+.7
                 self.last_open=None
                 self.approach_m=0.
+                self.gate_recovery_start_m=None
                 self.open_votes=0
                 self.previous=None
                 return True

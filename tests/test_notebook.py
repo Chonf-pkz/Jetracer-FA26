@@ -55,6 +55,23 @@ class LiveInferenceNotebookTests(unittest.TestCase):
         self.assertNotIn("lane_geometry", setup_cell)
         self.assertNotIn("PurePursuit", "\n".join(self.code_cells))
 
+    def test_live_csi_preserves_custom_sink_and_bounds_default_queue(self):
+        class JetCam:
+            def _gst_str(self, pipeline):
+                return pipeline
+
+        tree = ast.parse(self.code_cells[1])
+        tree.body = [node for node in tree.body if isinstance(node, ast.ClassDef)
+                     and node.name == 'LiveCSICamera']
+        namespace = {"CSICamera": JetCam}
+        exec(compile(tree, "live_camera", "exec"), namespace)
+        camera = namespace["LiveCSICamera"]()
+        original = "nvarguscamerasrc ! videoconvert ! appsink"
+        bounded = original + " max-buffers=1 drop=true sync=false"
+        self.assertEqual(camera._gst_str(bounded), bounded)
+        self.assertEqual(camera._gst_str(original), bounded)
+        self.assertTrue(camera.latest_only)
+
     def test_collection_starts_in_empty_folder_without_src_or_model_packages(self):
         modules = {
             name: ModuleType(name)
