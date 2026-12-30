@@ -73,7 +73,9 @@ def evaluate(model_dir, dataset_dir, split_file, output_dir, annotations_file=No
         # Evaluate every available reviewed mask even if lane geometry cannot
         # produce steering. This avoids scoring IoU only on successful frames.
         import onnxruntime as ort
-        session = ort.InferenceSession(str(artifact), providers=["CPUExecutionProvider"])
+        from runtime.predictor import create_onnx_session
+        session = create_onnx_session(ort, artifact, ["CPUExecutionProvider"],
+                                      manifest.get("onnx_graph_optimization", "default"))
         providers = session.get_providers()
         geometry = validate_geometry_config(manifest.get("segmentation", {}))
     else:

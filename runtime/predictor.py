@@ -20,6 +20,17 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+def create_onnx_session(ort, artifact, providers, graph_optimization='default'):
+    kwargs = {'providers': providers}
+    if graph_optimization == 'extended':
+        options = ort.SessionOptions()
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
+        kwargs['sess_options'] = options
+    elif graph_optimization != 'default':
+        raise ValueError('Unsupported ONNX graph optimization: ' + str(graph_optimization))
+    return ort.InferenceSession(str(artifact), **kwargs)
+
+
 class ONNXPredictor(object):
     def __init__(self, manifest, artifact):
         # Deliberately lazy: collection and comparison work without ONNX Runtime.
@@ -39,7 +50,7 @@ class ONNXPredictor(object):
                                       'CPUExecutionProvider') if name in available]
         if not requested:
             raise RuntimeError('ONNX Runtime has no supported execution provider')
-        self._session = ort.InferenceSession(str(artifact), providers=requested)
+        self._session = create_onnx_session(ort, artifact, requested, manifest.get('onnx_graph_optimization', 'default'))
         self.providers = list(self._session.get_providers())
         inputs = self._session.get_inputs()
         outputs = self._session.get_outputs()

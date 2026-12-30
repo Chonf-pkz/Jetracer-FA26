@@ -102,7 +102,7 @@ class CreepSpeedTests(unittest.TestCase):
     """Beside an obstacle the adaptive speed used to fall to ~0 as the clearance approached stop_distance_m."""
 
     def decide(self, creep, free_m):
-        from tests.test_smartcity_avoidance import ANGLE_MIN, INCREMENT, scan
+        from test_smartcity_avoidance import ANGLE_MIN, INCREMENT, scan
         config = gap_follow.load_config(CONFIG)
         config["creep_speed"] = creep
         wall = [(config["car_front_m"] + free_m, -1.5, 1.5)]
@@ -148,7 +148,7 @@ class SteeringStabilityTests(unittest.TestCase):
         return gap_follow.GapFollower(config, adaptive_speed=True)
 
     def scene(self, left_open):
-        from tests.test_smartcity_avoidance import ANGLE_MIN, INCREMENT, scan
+        from test_smartcity_avoidance import ANGLE_MIN, INCREMENT, scan
         # a barrier across the front with a gap on one side; the car is 0.55 m from it
         boxes = [(0.68, -1.2, 0.2)] if left_open else [(0.68, -0.2, 1.2)]
         return ANGLE_MIN, INCREMENT, scan(boxes), 0.15, 12.0
@@ -199,7 +199,7 @@ class SteeringStabilityTests(unittest.TestCase):
             last = angular
 
     def test_a_stop_clears_the_steering_memory(self):
-        from tests.test_smartcity_avoidance import ANGLE_MIN, INCREMENT, scan
+        from test_smartcity_avoidance import ANGLE_MIN, INCREMENT, scan
         follower = self.follower(steer_rate=0.2)
         follower.decide(*self.scene(True))
         stop = follower.decide(ANGLE_MIN, INCREMENT, scan([(0.30, -1.5, 1.5)]), 0.15, 12.0)

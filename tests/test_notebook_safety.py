@@ -5,6 +5,7 @@ Predictions are synthetic commands; no accuracy claim is made by these tests.
 """
 
 import ast
+import copy
 import csv
 import json
 import queue
@@ -179,7 +180,7 @@ def dashboard(request):
     temporary = tempfile.TemporaryDirectory(prefix="nb-")
     tmp_path = Path(temporary.name)
     frame = np.full((360, 640, 3), 60, dtype=np.uint8)
-    options = getattr(request, "param", {})
+    options = copy.deepcopy(getattr(request, "param", {}))  # other files collect these tests again
     backend = FakeBackend(options.get("model_id", "fake-steering"))
     candidate = FakeBackend("replacement-steering")
     registry = FakeRegistry(candidate)
@@ -236,6 +237,163 @@ def enter_auto(namespace):
     namespace["auto_min_throttle"].value = 0.20
     namespace["_set_mode"]("AUTO")
     assert namespace["_state"]["mode"] == "AUTO"
+
+
+def test_jet5_assist_and_auto_record_reset(dashboard, monkeypatch):
+    from runtime.jet5_lane import JET5_LANE_SHA256
+
+    candidate = dashboard["registry"].candidate
+    candidate.manifest["model_id"] = "mobilenet_v3_small"
+    candidate.identity["onnx_sha256"] = JET5_LANE_SHA256
+    dashboard["_load_selected_model"]()
+    clock = types.SimpleNamespace(**vars(time))
+    now = time.monotonic()
+    clock.monotonic = lambda: now
+    monkeypatch.setitem(dashboard, "time", clock)
+    toggle = dashboard["lane_assist_toggle"]
+    assert toggle.value and not toggle.disabled
+    enter_auto(dashboard)
+    assert toggle.disabled
+    assert not dashboard["record_dataset"].value
+    assert dashboard["record_video"].value and dashboard["record_log"].value
+    frame = dashboard["test_frame"].copy()
+    cv2.line(frame, (360, 220), (416, 348), (240, 240, 240), 14)
+    cv2.rectangle(frame, (120, 262), (140, 300), (10, 200, 220), -1)
+    for _ in range(2):
+        now += 0.04
+        dashboard["_on_camera_frame"]({"new": frame})
+    telemetry = dashboard["_state"]["telemetry"]
+    assert telemetry["edge_risk"] > 0 and telemetry["edge_source"] == "divider"
+    assert telemetry["raw_model_steering"] == .35
+    assert 0 < dashboard["car"].throttle <= .30
+    dashboard["_set_mode"]("STOP")
+    assert dashboard["_lane_assist"] is None
+    assert dashboard["car"].throttle == 0
+    assert dashboard["record_dataset"].value and not dashboard["record_video"].value
+    toggle.value = False
+    enter_auto(dashboard)
+    assert dashboard["_lane_assist"] is None
+
+
+def test_jet5_stops_and_saves_departure_without_a_record_button(dashboard, monkeypatch):
+    from runtime.jet5_lane import JET5_LANE_SHA256
+
+    candidate = dashboard["registry"].candidate
+    candidate.manifest["model_id"] = "mobilenet_v3_small"
+    candidate.identity["onnx_sha256"] = JET5_LANE_SHA256
+    dashboard["_load_selected_model"]()
+    assert dashboard["auto_max_throttle"].value == 0
+    assert dashboard["auto_min_throttle"].value == .10
+    assert "Jet5 V10" in dashboard["model_status"].value
+    clock = types.SimpleNamespace(**vars(time))
+    now = time.monotonic()
+    clock.monotonic = lambda: now
+    monkeypatch.setitem(dashboard, "time", clock)
+    road = dashboard["test_frame"]
+    red = road.copy()
+    red[264:, 202:438] = (55, 55, 193)
+    enter_auto(dashboard)
+    assert dashboard["_record"]["active"] and not dashboard["_record"]["dataset"]
+    folder = dashboard["_record"]["session_dir"]
+    dashboard["_on_camera_frame"]({"new": road})
+    assert dashboard["car"].throttle > 0
+    for _ in range(4):
+        now += .05
+        dashboard["_on_camera_frame"]({"new": red})
+    assert dashboard["_state"]["mode"] == "STOP"
+    assert dashboard["car"].throttle == dashboard["car"].steering == 0
+    assert "red_zone" in dashboard["mode_status"].value
+    assert not dashboard["_record"]["active"]
+    assert list(folder.glob("stop_red_zone_*.jpg"))
+    with (folder / "telemetry.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[0]["live_build"] == dashboard["LIVE_BUILD"]
+    assert rows[-1]["edge_source"] == "red_zone"
+    dashboard["_on_camera_frame"]({"new": road})
+    assert dashboard["car"].throttle == 0
+    dashboard["auto_record_toggle"].value = False
+    enter_auto(dashboard)
+    assert not dashboard["_record"]["active"]
+    now += .05
+    dashboard["_on_camera_frame"]({"new": red})
+    assert dashboard["car"].throttle == 0
+
+
+def test_sign_mode_is_opt_in_limited_and_forgets_turns_on_stop(dashboard, monkeypatch):
+    from runtime.jet5_lane import JET5_LANE_SHA256
+    from runtime.jet5_signs import Panel
+
+    candidate = dashboard["registry"].candidate
+    candidate.manifest["model_id"] = "mobilenet_v3_small"
+    candidate.identity["onnx_sha256"] = JET5_LANE_SHA256
+    dashboard["_load_selected_model"]()
+    toggle = dashboard["follow_signs_toggle"]
+    assert not toggle.value and not toggle.disabled
+    toggle.value = True
+    dashboard["lane_assist_toggle"].value = False
+    dashboard["_set_mode"]("AUTO")
+    assert dashboard["_state"]["mode"] == "STOP"
+    dashboard["lane_assist_toggle"].value = True
+    clock = types.SimpleNamespace(**vars(time))
+    now = time.monotonic()
+    clock.monotonic = lambda: now
+    monkeypatch.setitem(dashboard, "time", clock)
+    monkeypatch.setattr("runtime.jet5_signs.read_panels", lambda f: [Panel("left", 502, 109, 88, 90)])
+    enter_auto(dashboard)
+    assert toggle.disabled
+    folder = dashboard["_record"]["session_dir"]
+    for _ in range(9):
+        now += .1
+        emit_frame(dashboard)
+        assert 0. < dashboard["car"].throttle <= .12
+    assert dashboard["car"].steering < -.5
+    assert dashboard["_state"]["telemetry"]["raw_model_steering"] == .35
+    dashboard["_set_mode"]("STOP")
+    assert dashboard["car"].throttle == 0
+    with (folder / "telemetry.csv").open() as stream:
+        row = list(csv.DictReader(stream))[-1]
+    assert row["sign_direction"] == "left" and row["sign_stage"] == "turn"
+    assert row["turn_entry"] == "near" and float(row["sign_age_ms"]) > 0
+    assert row["border_across_exit"] == "False"
+    assert float(row["turn_request"]) < -.5
+    assert dashboard["_lane_assist"] is None
+    enter_auto(dashboard)
+    assert dashboard["_lane_assist"].signs.direction == ""
+    for _ in range(15):
+        now += .1
+        emit_frame(dashboard)
+    assert dashboard["_state"]["mode"] == "STOP"
+    assert dashboard["car"].throttle == 0
+    assert "turn_unverified" in dashboard["mode_status"].value
+
+
+def test_auto_keeps_recording_csv_when_codecs_fail(dashboard, monkeypatch):
+    enter_auto(dashboard)
+    entered = threading.Event()
+    release = threading.Event()
+    codecs = []
+
+    def unavailable(path, codec, fps, size):
+        entered.set()
+        codecs.append(codec)
+        assert release.wait(3.)
+        return types.SimpleNamespace(isOpened=lambda: False, release=lambda: None)
+
+    monkeypatch.setattr(cv2, "VideoWriter", unavailable)
+    try:
+        dashboard["_start_recording"]()
+        assert entered.wait(1.)
+        dashboard["_on_camera_frame"]({"new": dashboard["test_frame"]})
+        assert dashboard["car"].throttle > 0
+    finally:
+        release.set()
+    dashboard["_set_mode"]("STOP")
+    assert dashboard["car"].throttle == 0
+    assert len(set(codecs)) == 2
+    path = dashboard["_record"]["session_dir"] / "telemetry.csv"
+    with path.open() as stream:
+        assert next(csv.DictReader(stream))["control_mode"] == "AUTO"
+    assert "CSV" in dashboard["record_status"].value
 
 
 @pytest.mark.parametrize("dashboard", [dict(model_id="pilotnet", policy_mode="shadow",
@@ -322,6 +480,86 @@ def test_camera_calibration_persists_measurement_and_records_it_in_benchmark(das
 
 def emit_frame(namespace):
     namespace["_on_camera_frame"]({"new": namespace["test_frame"].copy()})
+
+
+def prepare_backup(dashboard):
+    from runtime.jet5_lane import JET5_LANE_SHA256
+    candidate = dashboard["registry"].candidate
+    candidate.manifest["model_id"] = "mobilenet_v3_small"
+    candidate.identity["onnx_sha256"] = JET5_LANE_SHA256
+    dashboard["_load_selected_model"]()
+    dashboard["auto_max_throttle"].value = .12
+    dashboard["_state"]["neutral_since"] -= 1.
+    emit_frame(dashboard)
+    assert dashboard["btn_backup"].disabled and not dashboard["rear_clear"].disabled
+
+
+def test_jet5_backup_one_shot_needs_clearance_and_fresh_frames(dashboard, monkeypatch):
+    d = dashboard
+    clock = types.SimpleNamespace(**vars(time))
+    now = time.monotonic()
+    clock.monotonic = lambda: now
+    monkeypatch.setitem(d, "time", clock)
+    prepare_backup(d)
+    assert not d["_set_mode"]("BACKUP")
+    d["rear_clear"].value = True
+    now += 3.1
+    emit_frame(d)
+    assert not d["_set_mode"]("BACKUP")
+    d["rear_clear"].value = True
+    now += .2
+    assert not d["_set_mode"]("BACKUP")
+    emit_frame(d)
+    d["rear_clear"].value = True
+    d["auto_max_throttle"].value = 0.
+    assert not d["_set_mode"]("BACKUP")
+    d["auto_max_throttle"].value = .12
+    d["rear_clear"].value = True
+    d["btn_backup"].click()
+    assert d["_state"]["mode"] == "BACKUP"
+    assert d["car"].throttle == 0 and not d["rear_clear"].value
+    assert d["_record"]["active"] and not d["_record"]["dataset"]
+    folder = d["_record"]["session_dir"]
+    for _ in range(4):
+        now += .10
+        emit_frame(d)
+        assert d["car"].steering == 0 and d["car"].throttle == -.10
+    now += .06
+    emit_frame(d)
+    assert d["car"].throttle == 0 and d["_state"]["mode"] == "STOP"
+    assert not d["_set_mode"]("AUTO")
+    now += 1.
+    emit_frame(d)
+    assert not d["_set_mode"]("BACKUP")
+    assert not d["_record"]["active"]
+    with (folder/"telemetry.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows and all(row["control_mode"] == "BACKUP" and
+                        float(row["throttle_normalized"]) == -.1 for row in rows)
+
+
+@pytest.mark.parametrize("cancel", ["STOP", "AUTO", "MANUAL", "slider", "lost_camera"])
+def test_jet5_backup_interlocks_neutralize_motor(dashboard, cancel):
+    d = dashboard
+    prepare_backup(d)
+    d["auto_record_toggle"].value = False
+    d["rear_clear"].value = True
+    assert d["_set_mode"]("BACKUP")
+    emit_frame(d)
+    assert d["car"].throttle == -.1
+    if cancel == "lost_camera":
+        deadline = time.monotonic()+.6
+        while d["car"].throttle and time.monotonic() < deadline:
+            time.sleep(.01)
+    elif cancel == "slider":
+        d["auto_max_throttle"].value = 0.
+        emit_frame(d)
+    else:
+        d["_set_mode"](cancel)
+    assert d["_state"]["mode"] == "STOP"
+    assert d["car"].throttle == d["car"].steering == 0
+    emit_frame(d)
+    assert d["car"].throttle == 0 and d["btn_backup"].disabled
 
 
 def blocked_callback(namespace):
@@ -500,6 +738,32 @@ def test_benchmark_locks_observed_settings_until_run_finishes(dashboard):
     assert all(control.disabled for control in controls), "Run settings remain editable during measurement"
     dashboard["_set_mode"]("STOP", "test_frozen_settings")
     assert all(not control.disabled for control in controls)
+
+
+def test_repeated_stop_reasserts_neutral_even_after_trait_is_zero(dashboard):
+    car = dashboard["car"]
+    assert car.throttle == 0
+    car.throttle_motor = types.SimpleNamespace(throttle=.12)
+    car.commands.clear()
+    dashboard["_set_mode"]("STOP")
+    assert car.commands[0] == ("throttle", 0.)
+    assert car.throttle_motor.throttle == 0
+
+
+def test_failed_neutral_write_cannot_leave_auto_armed(dashboard):
+    class BrokenMotor:
+        def __setattr__(self, name, value):
+            raise OSError("I2C disconnected")
+
+    car = dashboard["car"]
+    car.throttle_motor = BrokenMotor()
+    try:
+        with pytest.raises(OSError):
+            dashboard["_set_mode"]("AUTO")
+        assert dashboard["_state"]["mode"] == "STOP"
+        assert car.throttle == 0
+    finally:
+        del car.throttle_motor
 
 
 def test_watchdog_stops_moving_car_while_next_prediction_is_blocked(dashboard):

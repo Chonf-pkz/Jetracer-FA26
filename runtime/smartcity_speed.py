@@ -11,20 +11,6 @@ MAX_TRIAL_SPEED_MPS = 0.80
 MAX_UNCALIBRATED_SPEED_MPS = 0.30
 
 
-BRAKING_TEST_STOP_M, BRAKING_TEST_GO_M = 0.6, 0.8
-
-
-def is_braking_test_config(config):
-    """True for a gap config made by tools/make_braketest_config.py: constant speed, stop 0.6 m, go and slow 0.8 m,
-    no side heading to turn to. Only such a config may drive above 0.30 m/s without a braking profile."""
-    try:
-        return (config["cruise_speed"] == config["slow_speed"] and config["max_heading_deg"] <= 5.0
-                and config["stop_distance_m"] == BRAKING_TEST_STOP_M
-                and config["go_distance_m"] == config["slow_distance_m"] == BRAKING_TEST_GO_M)
-    except KeyError:
-        return False
-
-
 class BrakingProfile(object):
     def __init__(self, path):
         with io.open(path, encoding="utf-8") as stream:

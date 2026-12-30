@@ -82,7 +82,7 @@ class ReverseTests(unittest.TestCase):
             record = rec(wall, "reverse" if linear < 0 else "stop", linear, reason=reason)
             record["decision"]["recovery_rear_free_m"] = rear
             return record
-        records = [rec(0.0, "forward"), rec(1.0, "stop", 0.0, reason="route_blocked"),
+        records = [rec(0.0, "forward"), rec(1.0, "stop", 0.0, reason="blocked_direction"),
                    rev(2.0, -0.10, rear=0.5), rev(3.0, -0.10, rear=0.4), rev(4.0, 0.0, "recovery_done", 0.4),
                    rec(5.0, "forward"), rec(6.0, "forward")]
         s = summarize_run.summarise_log(records)

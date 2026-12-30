@@ -1,179 +1,188 @@
-# Jetracer-FA26 — Speedtrack benchmarks
+# JetRacer tự lái – Đội Dekisugi
 
-Ba hướng dùng chung session split, preprocessing có manifest, controller ga và
-giao thức đo trên xe. Smartcity là phase tiếp theo.
+Phần mềm cho xe NVIDIA JetRacer trong cuộc thi **Jetson AI Racer Challenge – Fall 2026** (Đại học FPT TP.HCM). Xe tự bám làn trên đường đua, đọc biển báo và đèn giao thông bằng camera, né vật cản bằng LiDAR.
 
-| Model | Học từ | Input RGB sau crop | Config |
-|---|---|---|---|
-| PilotNet | Góc lái tay cầm, khởi tạo mới | 200×66 | `configs/pilotnet.json` |
-| MobileNetV3-Small | ImageNet + góc lái tay cầm | 256×96 | `configs/mobilenet_v3_small.json` |
-| Lane segmentation + geometry | ImageNet + mask biên đường | 256×96 | `configs/lane_segmentation_weak.json` |
+| Thành viên | MSSV | Phụ trách |
+|---|---|---|
+| **Lê Nhật Khanh** | SE203650 | Speed Track, Smart City (See, Decide) |
+| **Hồ Lê Thiên An** | SE201566 | Speed Track, Smart City (Sense, Decide) |
 
-Config segmentation weak dùng mask HSV tự sinh, **không coi là nhãn đã duyệt**.
-Checkpoint/manifest lưu nguồn nhãn và giới hạn này. `configs/lane_segmentation.json`
-là lựa chọn chỉ dùng mask được kiểm tra thủ công. IoU chỉ được tính trên mask
-đã duyệt; góc lái vẫn có thể đánh giá bằng nhãn tay cầm trên session test.
+**Trường:** Đại học FPT (FPT University). **Kết quả:** top 4 Speed Track vòng loại, vào chung kết.
 
-## Các phase và commit
+## Bài toán
 
-1. **Phase 0:** kế hoạch, hợp đồng model/metrics, bỏ qua artifact cục bộ khi commit.
-2. **Phase 1:** dataset, ba kiến trúc, config, train, mask và export ONNX.
-3. **Phase 2:** runtime Nano, đánh giá offline, ghi metrics và biểu đồ so sánh.
-4. **Phase 3:** notebook chọn model, ghi từng lượt và cell visualization cuối.
-5. **Phase 4:** lệnh sử dụng, protocol benchmark, kiểm thử và bàn giao.
+| Bài | Cảm biến | Xe phải làm gì |
+|---|---|---|
+| **Speed Track** | Camera | Chạy nhanh trên đường đua khép kín mà không chệch khỏi làn |
+| **Smart City – SEE** | Camera | Đi trong sa bàn, rẽ theo biển báo, dừng ở đèn đỏ |
+| **Smart City – SENSE** | LiDAR | Đi qua khu vực có vật cản mà không va chạm |
+| **Smart City – DECIDE** | Camera + LiDAR | Vừa né vật cản vừa tuân theo đèn giao thông |
 
-Mỗi phase có commit với summary và description riêng. Dataset, checkpoint,
-model export, mask đề xuất và lượt chạy nằm trong `.gitignore`.
-Mở máy làm tiếp: xem [docs/bat-dau.md](docs/bat-dau.md).
+Ban tổ chức đặt biển báo và vật cản trong ngày thi. Vì vậy xe chỉ quyết định từ dữ liệu cảm biến của chính lượt chạy: **không có bản đồ sa bàn, không có tuyến đường lập sẵn**.
 
-## Train trên PC
+## Tính năng chính
 
-Các lệnh dưới đây để bạn tự chạy; không tự động train khi mở notebook.
-Môi trường đã kiểm tra: Python 3.12, PyTorch 2.6.0, torchvision 0.21.0.
-Với GPU NVIDIA trên PC, cài đúng CUDA wheel trước rồi cài các thư viện còn lại.
-Nếu dùng Conda, activate môi trường train trước khi chạy các lệnh này. Lệnh
-`pip install -r requirements-train.txt` riêng lẻ không chuyển bản PyTorch CPU
-đã có sang CUDA.
+**Speed Track**
+- So sánh ba hướng bám làn trên cùng tập dữ liệu: PilotNet, MobileNetV3-Small, và phân vùng làn kết hợp hình học.
+- Bộ điều khiển ga tự giảm tốc khi vào cua hoặc khi dự đoán dao động.
+- Tùy chọn điều chỉnh ga bằng Q-learning, mặc định tắt.
+- Dashboard trong notebook: thu dữ liệu, đổi model, chạy tự động, đo benchmark và so sánh các lượt.
+
+**SEE** ([chi tiết](docs/see.md))
+- Đọc biển rẽ trái, rẽ phải, đi thẳng và cấm vào; chỉ nhận lệnh khi nhiều ảnh cho cùng kết quả.
+- Trải ảnh xuống mặt sàn để tính điểm vào cua bằng mét, tự lùi khi không đủ chỗ.
+- Khóa ga khi gặp đèn đỏ, tách riêng khỏi phần lái.
+
+**SENSE** ([chi tiết](docs/sense.md))
+- Chọn khe đi được từ mỗi vòng quét LiDAR, giữ xe giữa hai vách.
+- Giới hạn tốc độ theo quãng trống phía trước.
+- Tự tìm đường lùi ra khi bị chặn.
+- Chạy qua ROS 1 hoặc đọc thẳng LiDAR và motor không cần ROS.
+
+**DECIDE** ([chi tiết](docs/decide.md))
+- LiDAR lái, camera đọc đèn. Đèn chỉ có quyền giảm tốc hoặc dừng.
+- Lách khe hẹp bằng đường cong chữ S, kiểm tra lại ở mỗi vòng quét.
+- Ghi log từng quyết định kèm đúng dữ liệu cảm biến đã dùng.
+
+## Công nghệ
+
+| Nhóm | Sử dụng |
+|---|---|
+| Phần cứng | Jetson Nano, Waveshare JetRacer ROS AI Kit, camera CSI IMX219, RPLIDAR A1 |
+| Học sâu | PyTorch 2.6, torchvision, ONNX, ONNX Runtime, TensorRT, YOLOv8n |
+| Thị giác máy tính | OpenCV, phép chiếu mặt sàn (BEV), hiệu chỉnh méo ống kính, optical flow |
+| Robot | ROS 1 Melodic, rosbag, follow-the-gap, mô hình xe đạp |
+| Mô phỏng | Mô phỏng camera và LiDAR 3D tự viết bằng NumPy và OpenCV |
+| Công cụ | Python (3.12 trên PC, 3.6 và 2.7 trên xe), Jupyter, Docker, pytest |
+
+## Cách chạy
+
+Các lệnh PowerShell chạy trên PC từ thư mục gốc của repo. Các lệnh `bash` chạy trên xe. Dữ liệu và trọng số model **không nằm trong repo**, nên phần cần model phải tự huấn luyện trước.
+
+### Thử nhanh trên PC, không cần xe
+
+```powershell
+python -m pip install -r camera_only/sim/requirements.txt
+python -m camera_only.sim.decide --seconds 35
+```
+
+Lệnh này chạy bộ lái DECIDE thật trong mô phỏng 3D và in kết quả từng kịch bản.
+
+### Speed Track: huấn luyện và xuất model
 
 ```powershell
 python -m pip install -r requirements-cuda124.txt
 python -m pip install -r requirements-train.txt
-python -c "import sys, torch; print(sys.executable); print(torch.__version__, torch.version.cuda, torch.cuda.is_available()); assert torch.cuda.is_available(), 'Python hiện tại chưa dùng được CUDA'"
-$datasetDir = 'E:\CODE\Personal\JetRacer\FA26\Jetracer-FA26\dataset\track_lane_dataset\dataset_steering'
-$splitFile = 'configs/speedtrack-split.json'
+$datasetDir = 'dataset/track_lane_dataset/dataset_steering'
+python -m training.train --config configs/mobilenet_v3_small.json --dataset-dir $datasetDir --split-file configs/speedtrack-split.json --output-dir checkpoints/mobilenet_v3_small --device cuda
+python -m training.export --checkpoint checkpoints/mobilenet_v3_small/best.pt --output-dir models/mobilenet_v3_small
+python -m training.evaluate --model-dir models/mobilenet_v3_small --dataset-dir $datasetDir --split-file models/mobilenet_v3_small/split.json --output-dir reports/mobilenet_v3_small
 ```
 
-`requirements-cuda124.txt` chọn rõ `torch==2.6.0+cu124` và
-`torchvision==0.21.0+cu124` theo [cặp phiên bản chính thức của PyTorch](https://pytorch.org/get-started/previous-versions/#v260).
-Cài file này riêng để CUDA index không áp dụng sang các thư viện khác. Máy chỉ
-dùng CPU có thể bỏ qua file CUDA và chạy với `--device cpu`.
+- Model khác: đổi config sang `configs/pilotnet.json` hoặc `configs/lane_segmentation_weak.json`. Hướng phân vùng cần [tạo mask trước](docs/annotation-workflow.md).
+- Dữ liệu khác: tạo cách chia mới bằng `python -m training.data --dataset-dir $datasetDir --output split-moi.json`, rồi dùng file đó cho mọi model.
+- Không có GPU: bỏ dòng cài đầu tiên và dùng `--device cpu`.
 
-Nếu gặp `CUDA requested but unavailable`, kiểm tra kết quả lệnh trên trong chính
-terminal đang train. `2.6.0+cpu` và `torch.version.cuda = None` nghĩa là interpreter
-đó đang dùng CPU wheel. `sys.executable` giúp phát hiện việc VS Code/Conda dùng
-Python khác với Python đã cài CUDA. Chọn đúng interpreter hoặc cài file CUDA
-trong đúng môi trường, kiểm tra lại rồi chạy lệnh train cũ; không cần đổi model.
-
-Chạy từ thư mục project chứa `training/`. Split đã có cho 6 session ngày 19/11/2026:
-3.253 frame train, 1.104 validation và 1.092 test sau khi chỉ giữ MANUAL chạy tiến.
-Giữ cùng một split cho mọi model. Với dataset khác, tạo một split mới rồi dùng
-cùng file đó cho cả ba hướng:
+### Speed Track và SEE: chạy trên xe
 
 ```powershell
-python -m training.data --dataset-dir $datasetDir --output configs/speedtrack-split.json
+ssh jetson@DIA_CHI_XE "mkdir -p ~/Dekisugi/camera_only/training"
+scp -r runtime models live_inference.ipynb live_inference_v12.ipynb jetson@DIA_CHI_XE:Dekisugi/
+scp -r camera_only/training/src jetson@DIA_CHI_XE:Dekisugi/camera_only/training/
 ```
 
-Tạo mask weak một lần nếu chưa có `annotations/proposals/weak_all/manifest.csv`:
+Trên xe, mở `live_inference.ipynb` cho Speed Track hoặc `live_inference_v12.ipynb` cho SEE. Chạy các ô từ trên xuống, nạp model, đặt giới hạn ga rồi chọn AUTO. Môi trường trên xe dựng sẵn bằng [Docker](docker/jetson/README.md).
+
+### SENSE: né vật cản bằng LiDAR
 
 ```powershell
-python -m training.annotations propose --dataset-dir $datasetDir --output-dir annotations/proposals/weak_all --stride 1
+python tools/deploy_lidar.py jetson@DIA_CHI_XE
 ```
 
-Lệnh này giữ nguyên ảnh gốc, tạo PNG mask, CSV trạng thái `proposed` và
-`gallery.html`. Nó từ chối ghi đè thư mục có sẵn. Chi tiết kiểm tra/sửa mask ở
-[annotation workflow](docs/annotation-workflow.md).
+Trên xe, trong `~/Dekisugi/lidar-thi`, để `bash thi.sh ros` chạy ở một cửa sổ riêng rồi lần lượt:
 
-Chọn chạy một, hai hoặc cả ba lệnh:
+```bash
+bash thi.sh                        # chỉ quan sát, xe đứng yên
+bash thi.sh --bench                # kê bánh hổng, thử lái và motor
+bash thi.sh --drive --speed 0.3    # chạy thật, dừng bằng Ctrl+C
+```
+
+### DECIDE: kết hợp LiDAR và camera
 
 ```powershell
-python -m training.train --config configs/pilotnet.json --dataset-dir $datasetDir --split-file $splitFile --output-dir checkpoints/pilotnet --device cuda
-python -m training.train --config configs/mobilenet_v3_small.json --dataset-dir $datasetDir --split-file $splitFile --output-dir checkpoints/mobilenet_v3_small --device cuda
-python -m training.train --config configs/lane_segmentation_weak.json --dataset-dir $datasetDir --split-file $splitFile --output-dir checkpoints/lane_segmentation --device cuda
+python tools/build_decide.py
 ```
 
-Thay `--device cuda` bằng `--device cpu` nếu không dùng GPU. Các config giới hạn
-30 epoch, early stopping sau 7 epoch validation không cải thiện, cache ảnh uint8
-tối đa 512 MiB và cân bằng mẫu có giới hạn. MobileNet warmup backbone 3 epoch;
-sau đó backbone LR `1e-5`, head/decoder LR `1e-4`. CLI ghi đè được config, ví dụ
-`--epochs 10 --batch-size 16 --no-cache-images`.
+Chép gói vừa tạo trong `.local/` lên xe, giải nén, tắt ROS và notebook, rồi:
 
-Mỗi thư mục checkpoint có `best.pt`, `last.pt`, `split.json`, `history.json` và
-`training.json`. `best.pt` được chọn theo validation, không theo test. Khi thử
-hyperparameter, đọc validation; chỉ dùng test để đánh giá cấu hình đã chốt.
+```bash
+python3 decide_drive.py --duration 60                         # chỉ quan sát
+python3 decide_drive.py --drive --speed 0.15 --duration 60    # chạy thật
+```
 
-## Export và đánh giá offline
+**An toàn:** luôn kê bánh hổng ở lần chạy đầu, có người đứng cạnh xe, và không bật hai chương trình điều khiển motor cùng lúc.
 
-Sau khi train, đổi danh sách `$modelIds` theo các model đã hoàn thành:
+## Kết quả
+
+| Nội dung | Kết quả | Cách đo |
+|---|---|---|
+| Né vật bằng LiDAR | 4 lượt trên sa bàn, lệnh tốc độ tới 0,79 m/s | Trên xe |
+| Dừng đèn đỏ kết hợp né vật | Dừng khi đỏ, đi khi xanh, né vật LiDAR thấy; vẫn có lúc nhận nhầm đỏ và đâm hộp thấp | Trên xe, bản thử có thêm bộ lọc màu đèn |
+| Quãng đi thêm sau lệnh dừng | Tối đa 0,026 m ở 0,15 m/s và 0,132 m ở 0,80 m/s | Trên xe, 32 lượt phanh ¹ |
+| Log khớp dữ liệu LiDAR | 473/475 quyết định khớp vòng quét, 2 còn lại là lệnh dừng do mất quét | Bản ghi từ xe ¹ |
+| Số lần chọn né trên 479 vòng quét | 207, so với 17 của cách chia ba vùng | Phát lại bản ghi ¹ |
+| Đọc đèn đỏ | Giữ xe ở 7/7 lần, không giữ nhầm | Phát lại 177 bản ghi, cũng là dữ liệu dùng để chỉnh |
+| Phân vùng làn (R5) | IoU 0,944 | 32 ảnh validation |
+| Nhận diện biển (R5) | 28/29 biển, 3 phát hiện sai | 54 ảnh validation |
+| Lách khe 28 cm và 26 cm | 38/38 và 28/30 lượt | Mô phỏng, chưa chạy trên xe |
+
+¹ Đo bằng phiên bản trước của bộ lái LiDAR (commit `e272b0e`).
+
+**Giới hạn đã biết**
+- LiDAR không thấy vật thấp hơn mặt quét.
+- Nhận diện đèn có thể nhầm vật màu đỏ trong nền.
+- `live_inference_v13_2.ipynb`, tùy chọn `--steer-fix` và phần lách khe hẹp chưa được kiểm chứng trên xe.
+- R5 dừng trước khi vào cua ở cả hai lượt chạy motor đã ghi.
+
+## Cấu trúc mã nguồn
+
+```text
+├── live_inference.ipynb         Speed Track: dashboard trên xe
+├── live_inference_v12.ipynb     SEE: bản đã chạy trên xe
+├── live_inference_v13_2.ipynb   SEE: bản mới nhất, chưa chạy trên xe
+├── generate_notebook.py         Nguồn sinh ra live_inference.ipynb
+├── training/                    Speed Track: dữ liệu, model, huấn luyện, xuất ONNX, đánh giá
+├── runtime/                     Mã chạy trên xe
+│   ├── predictor.py, controller.py, geometry.py    Bám làn và điều khiển ga
+│   ├── jet5_*.py                                   Biển báo, đèn, tính cua (SEE)
+│   ├── gap_follow.py, lidar_centering.py           Né vật và giữ giữa đường (SENSE)
+│   └── jet5_decide.py, narrow_gap.py               Ghép hai cảm biến (DECIDE)
+├── tools/                       Chương trình chạy xe, đóng gói, ghi và kiểm tra log
+│   ├── lidar_drive.py, lidar_drive_ros.py          SENSE
+│   └── decide_drive.py                             DECIDE
+├── camera_only/
+│   ├── jetson/                  R5: camera qua ROS và TensorRT
+│   ├── training/                Huấn luyện model làn và biển báo cho R5
+│   └── sim/                     Mô phỏng 3D
+├── configs/                     Tham số model, xe và cảm biến
+├── docker/jetson/               Môi trường chạy cho Jetson Nano
+├── docs/                        Tài liệu từng phần
+└── tests/                       Kiểm thử tự động
+```
+
+## Kiểm thử
 
 ```powershell
-$modelIds = @('pilotnet', 'mobilenet_v3_small', 'lane_segmentation')
-foreach ($modelId in $modelIds) {
-    python -m training.export --checkpoint "checkpoints/$modelId/best.pt" --output-dir "models/$modelId"
-    if ($LASTEXITCODE -ne 0) { throw "Export thất bại: $modelId" }
-    python -m training.evaluate --model-dir "models/$modelId" --dataset-dir $datasetDir --split-file "models/$modelId/split.json" --output-dir "reports/$modelId"
-    if ($LASTEXITCODE -ne 0) { throw "Evaluation thất bại: $modelId" }
-}
+python -m pip install -r requirements-dev.txt -r requirements-smartcity-laptop.txt -r camera_only/sim/requirements.txt
+python -m pytest tests --ignore=tests/test_lidar_drive_ros.py
+python -m pytest tests/test_lidar_drive_ros.py
+python -m pytest camera_only/sim/test_decide.py
 ```
 
-Export kiểm tra PyTorch/ONNX Runtime trên ba tensor, lưu IR/opset thực tế và
-SHA256. Đầu ra mỗi model là `model.onnx`, `manifest.json`, `split.json`.
-Steering được so sánh trực tiếp; segmentation so sánh xác suất sau sigmoid với
-`rtol=2e-4`, `atol=2e-5` và yêu cầu mask tại ngưỡng `0.5` trùng từng pixel.
-Sai số logits thô vẫn được lưu riêng trong manifest. Nếu từng gặp lỗi export
-segmentation trên tensor phẳng, cập nhật bản sửa rồi chạy lại lệnh export model
-đó; dùng lại `best.pt`, không cần train lại. Xem [cách xác thực export](docs/export-validation.md).
-`reports/<model>/report.json` và `predictions.csv` chứa MAE/RMSE, zero-steering
-baseline, prediction coverage, lỗi geometry và provenance. MAE segmentation
-chỉ trên frame geometry dự đoán được: phải đọc **coverage/failures** cùng MAE.
+Kiểm thử dùng phần cứng giả và dữ liệu mẫu, không thay cho việc chạy thử trên xe. Phần R5 có [bộ kiểm thử riêng](camera_only/README.md).
 
-Nếu đã có mask test được duyệt, thêm `--annotations path/to/manifest.csv` khi
-đánh giá segmentation để tính IoU. Không có mask duyệt thì IoU là unknown.
-Muốn đánh giá validation thay test, thêm `--partition validation`.
+## Tài liệu
 
-## Đưa lên Jetson Nano
-
-Nano cần môi trường camera/driver `jetcam`, `jetracer` (hoặc driver dự phòng),
-OpenCV hỗ trợ GStreamer, NumPy, traitlets và ipywidgets. Dùng ONNX Runtime phù
-hợp Python/JetPack đang có; không cài requirements train lên Nano.
-`requirements-runtime.txt` chỉ liệt kê thư viện UI/metrics; camera, OpenCV và
-ONNX Runtime cần bản tương thích image JetPack. Runtime không import PyTorch.
-
-```powershell
-ssh jetson@<JETSON_IP> "mkdir -p /home/jetson/Dekisugi"
-scp live_inference.ipynb jetson@<JETSON_IP>:/home/jetson/Dekisugi/
-scp -r runtime models jetson@<JETSON_IP>:/home/jetson/Dekisugi/
-```
-
-Mở notebook từ `/home/jetson/Dekisugi`. Giữ `COLLECTION_ONLY = True` để chỉ thu
-dataset mà không cần model/runtime. Khi thử model, đặt `False`, restart kernel,
-chạy các cell setup rồi dashboard. Trong tab **Auto**, chọn model và bấm
-**Nạp model (STOP)**. Nạp model luôn dừng xe và đưa Auto max throttle về 0.
-Tab **Record** vẫn chỉ ghi dataset ảnh raw ở MANUAL; AUTO dùng video/log validation.
-
-## Benchmark và visualization trong notebook
-
-1. Nạp model, đặt giới hạn ga, chọn AUTO. Ghi cùng track và điều kiện so sánh.
-2. Tab **Benchmark**: chỉ bật xác nhận quan sát khi có người ghi đầy đủ sự kiện.
-3. Bấm **Bắt đầu lượt chạy** tại vạch xuất phát. Cấu hình được khóa trong lượt.
-4. Mỗi lần hoàn tất vòng bấm **Qua vạch / hết vòng**; ghi **Chạm vạch** khi có.
-   **Can thiệp + STOP** ghi sự kiện và dừng xe.
-5. **Kết thúc lượt chạy** dừng xe, lưu kết quả. Chuyển mode/model hoặc lỗi cũng
-   kết thúc lượt với reason riêng. Lặp lại với model tiếp theo.
-6. Chạy **cell cuối**, chọn 1–3 lượt đã kết thúc rồi bấm **Compare selected runs**.
-   Cell này có thể chạy sau Restart Kernel mà không khởi tạo camera/xe.
-
-Live metrics cập nhật khoảng 1 Hz trên tối đa 1.024 frame gần nhất. Summary cuối
-tính toàn lượt; biểu đồ/tables có FPS, latency p50/p95, steering jitter,
-safety-stop, vòng, chạm vạch và can thiệp. Thiếu người quan sát thì các chỉ số
-sự kiện là unknown, không phải 0. Đây là latency callback→command của phần mềm,
-không đo trọn sensor→actuator; throttle là lệnh motor, không phải tốc độ đo được.
-
-Mỗi lượt lưu `run.json`, `frames.csv`, `events.csv`, `summary.json` trong
-`records/benchmarks/<run_id>/`. Manifest, model hash, provider và cấu hình được
-chụp lại. Khác cấu hình hoặc thay contract/weights dưới cùng model ID sẽ hiện
-cảnh báo so sánh. Xem [benchmark protocol](docs/benchmark-protocol.md).
-
-## Kiểm thử và chỉnh notebook
-
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m pytest tests -q
-python generate_notebook.py
-git diff --check
-```
-
-`generate_notebook.py` là nguồn của notebook. Các kiểm thử dùng phần cứng giả
-và file tạm, kiểm tra cả export thật qua ONNX Runtime; không thay cho kiểm tra
-thực tế trên Nano/đường thi. Chưa có kết quả accuracy hoặc lap time của các
-checkpoint hoàn chỉnh được công bố trong repo này.
-
+- Từng phần: [SEE](docs/see.md), [SENSE](docs/sense.md), [DECIDE](docs/decide.md), [camera R5](camera_only/jetson/README_R5.md), [mô phỏng](camera_only/sim/README.md)
+- Speed Track: [quy ước model](docs/model-contract.md), [gán nhãn làn](docs/annotation-workflow.md), [kiểm tra bản xuất](docs/export-validation.md), [quy trình benchmark](docs/benchmark-protocol.md)
+- [Bản thảo bài báo kỹ thuật](docs/technical-paper.tex)

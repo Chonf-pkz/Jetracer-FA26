@@ -37,9 +37,10 @@ def validate_output_agreement(actual, expected, output_shape, segmentation=False
     return result
 
 
-def export_model(model, model_name, output_dir, training=None):
+def export_model(model, model_name, output_dir, training=None, graph_optimization="default"):
     import onnx
     import onnxruntime as ort
+    from runtime.predictor import create_onnx_session
 
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -58,7 +59,7 @@ def export_model(model, model_name, output_dir, training=None):
                       opset_version=13, dynamic_axes=None, dynamo=False)
     onnx.checker.check_model(str(onnx_path))
     ir_version = onnx.load(str(onnx_path)).ir_version
-    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    session = create_onnx_session(ort, onnx_path, ["CPUExecutionProvider"], graph_optimization)
     probes = []
     for name, value in (("seeded_normal", example), ("zeros", torch.zeros(shape)), ("ones", torch.ones(shape))):
         with torch.no_grad():
@@ -90,11 +91,13 @@ def export_model(model, model_name, output_dir, training=None):
                     export_validation=validation)
     if segmentation:
         manifest["segmentation"] = segmentation_config
+    if graph_optimization != "default":
+        manifest["onnx_graph_optimization"] = graph_optimization
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
-def export_checkpoint(checkpoint_path, output_dir):
+def export_checkpoint(checkpoint_path, output_dir, graph_optimization="default"):
     checkpoint_path = Path(checkpoint_path).resolve()
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     model = build_model(checkpoint["model_name"], pretrained=False)
@@ -108,7 +111,8 @@ def export_checkpoint(checkpoint_path, output_dir):
     output.mkdir(parents=True, exist_ok=True)
     if source_split != output / "split.json":
         shutil.copyfile(source_split, output / "split.json")
-    return export_model(model, checkpoint["model_name"], output, training=provenance)
+    return export_model(model, checkpoint["model_name"], output, training=provenance,
+                        graph_optimization=graph_optimization)
 
 
 def main(argv=None):
@@ -116,9 +120,11 @@ def main(argv=None):
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--output-dir", required=True, help="Artifact directory, usually models/<model_id>")
     parser.add_argument("--cpu-threads", type=int, default=4)
+    parser.add_argument("--graph-optimization", choices=("default", "extended"), default="default",
+                        help="Record the ONNX Runtime optimization level used for parity and inference")
     args = parser.parse_args(argv)
     torch.set_num_threads(args.cpu_threads)
-    manifest = export_checkpoint(args.checkpoint, args.output_dir)
+    manifest = export_checkpoint(args.checkpoint, args.output_dir, args.graph_optimization)
     print(json.dumps(manifest, indent=2))
 
 

@@ -1,0 +1,46 @@
+{
+  "svg": "assets/sa-ban-7x3m.svg",
+  "board_width_override_m": null,
+  "texture_px_per_m": 480,
+  "vehicle": {
+    "width_m": 0.18,
+    "front_m": 0.215,
+    "rear_m": 0.035,
+    "wheelbase_m": 0.18,
+    "min_radius_m": 0.42,
+    "speed_limit_mps": 0.45,
+    "motor_tau_s": 0.15,
+    "steering_tau_s": 0.10,
+    "steering_delay_s": 0.10
+  },
+  "camera": {
+    "width": 160,
+    "height": 90,
+    "height_m": 0.17,
+    "forward_m": 0.19,
+    "right_m": 0.0,
+    "pitch_down_deg": 6.0,
+    "yaw_right_deg": 0.0,
+    "roll_deg": 0.0,
+    "horizontal_fov_deg": 78.0,
+    "intrinsics_normalized": null,
+    "distortion": [0, 0, 0, 0, 0]
+  },
+  "sign": {
+    "diameter_m": 0.103,
+    "center_height_m": 0.108,
+    "plate_depth_m": 0.005,
+    "base_size_m": 0.09,
+    "base_thickness_m": 0.005,
+    "stem_width_m": 0.012
+  },
+  "signal": {
+    "half_span_m": 0.34,
+    "frame_height_m": 0.39,
+    "lens_height_m": 0.29,
+    "lens_diameter_m": 0.045,
+    "roadside_offset_m": 0.265,
+    "post_size_m": 0.023,
+    "phases": [["red", 12.0], ["dark", 2.0], ["green", 10.0]]
+  }
+}
