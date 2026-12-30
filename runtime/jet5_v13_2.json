@@ -1,0 +1,21 @@
+{
+  "ban_side_enabled": true,
+  "ban_side_hits": 4,
+  "ban_defer_frames": 8,
+
+  "next_sign_enabled": true,
+  "next_sign_hits": 2,
+
+  "sign_near_corner_enabled": true,
+  "sign_past_corner_m": 0.60,
+
+  "far_border_enabled": true,
+  "far_border_m": 0.35,
+
+  "back_to_sign_enabled": true,
+  "back_to_sign_m": 0.50,
+  "back_to_sign_s": 3.5,
+  "arm_end_m": 1.05,
+
+  "paint_tolerance_m": 0.015
+}
