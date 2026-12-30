@@ -19,11 +19,11 @@ $xe = 'jetson@nano-4gb-jp451'
 ```
 
 ```powershell
-scp .local\bai3-20261225-2316.zip "${xe}:~/"
+scp .local\bai3-20261226-1154.zip "${xe}:~/"
 ```
 
 ```powershell
-ssh $xe 'mkdir -p ~/Dekisugi && mkdir ~/Dekisugi/bai3 && cd ~/Dekisugi/bai3 && python3 -m zipfile -e ~/bai3-20261225-2316.zip . && sha256sum --quiet -c SHA256SUMS && echo OK'
+ssh $xe 'mkdir -p ~/Dekisugi && mkdir ~/Dekisugi/bai3 && cd ~/Dekisugi/bai3 && python3 -m zipfile -e ~/bai3-20261226-1154.zip . && sha256sum --quiet -c SHA256SUMS && echo OK'
 ```
 
 Phải thấy `OK`. Các lệnh sau chạy **trên xe**, trong `~/Dekisugi/bai3`.
@@ -81,6 +81,8 @@ Phần lách khe (`arc_narrow` trong log) là mới và **chưa chạy trên xe*
 - ☐ Giảm còn 30, rồi 28 cm. Dừng lại ở mức đầu tiên có chạm.
 
 Xe chạm vật khi đang `arc_narrow` thì thêm `--no-narrow` vào lệnh: xe trở lại cách cũ, gặp khe hẹp thì quay ra.
+
+**Lái theo số đo 26/12:** chương trình tự đổi lệnh lái theo cách xe thật phản ứng (đo từ 8 lượt LiDAR trên sa bàn thi). Xe rẽ yếu hơn hẳn mong muốn thì thêm `--old-steer` để về cách gửi lệnh cũ.
 
 ## Log
 

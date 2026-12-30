@@ -124,7 +124,8 @@ class DecidePilot(object):
             self.waiting = False
             decision, linear, angular = self.pilot.decide(ranges, driving)
             if light["light_slow"] and linear > LIGHT_SLOW_MPS:
-                angular *= LIGHT_SLOW_MPS / linear  # same wheel angle
+                if not getattr(self.pilot, "turn_gain", None):
+                    angular *= LIGHT_SLOW_MPS / linear  # same wheel angle
                 linear = LIGHT_SLOW_MPS
         self.sent, self.sent_at = linear if driving else 0.0, now
         return dict(decision, **light), linear, angular

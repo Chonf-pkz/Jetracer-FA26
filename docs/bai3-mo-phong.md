@@ -70,3 +70,7 @@ py -m camera_only.sim.decide --scenario red_light_box --seconds 24 --video camer
 ```
 
 Cảnh và vị trí vật cản nằm ở `SCENARIOS` trong [decide.py](../camera_only/sim/decide.py). Phần ghép LiDAR với đèn là [jet5_decide.py](../runtime/jet5_decide.py): đèn chỉ được bớt tốc độ, không bao giờ lái; mất ảnh quá 0,5 s thì xe đứng yên. Chương trình cho xe thật: [bai3-chay-xe.md](bai3-chay-xe.md).
+
+## Sửa mô hình xe theo log sa bàn thi (26/12)
+
+Mô phỏng này từng cho xe rẽ đúng độ cong được lệnh ở mọi tốc độ. Log thật cho thấy độ cong = 6,5 × `angular` bất kể tốc độ, và từ lúc quét tới lúc bánh đổi hướng mất 0,27 s chứ không phải khoảng 0,1 s. Đã đưa cả hai vào [config_jet5.json](../camera_only/sim/config_jet5.json) và sửa lệnh lái của Bài 3 theo. Với mô hình mới: khe 28 và 26 cm ở 0,3 và 0,5 m/s qua 24/24; đường trống, có vật, đường bị chắn, đèn đỏ, đèn đỏ rồi tới khe đều không va và không vượt đỏ. Các bảng ở trên đo với mô hình cũ.

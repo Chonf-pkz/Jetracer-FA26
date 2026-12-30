@@ -4,7 +4,7 @@
   python3 decide_drive.py --drive --speed V  drives itself
 
 All options are those of lidar_drive.py, plus --no-narrow: turn round at gaps that need an S-bend, as lidar_drive.py
-does, instead of driving through them (runtime/narrow_gap.py). A red lamp at the crosswalk stops the car until the same lamp turns green.
+does, instead of driving through them (runtime/narrow_gap.py), and --old-steer: steering commands as before 26/12. A red lamp at the crosswalk stops the car until the same lamp turns green.
 Without pictures for 0.5 s the car stands still. The light never steers and never speeds the car up.
 
 Files in logs/: decision_noros_*.jsonl (every sweep, with the picture used), camera_*.jsonl (every picture and what
@@ -161,7 +161,7 @@ class DecideLog(lidar_drive.DecisionLog):
 lidar_run, LidarPilot = lidar_drive.run, lidar_drive.Pilot
 
 
-def run(args, motor=None, camera=None, gate=None, narrow=True):
+def run(args, motor=None, camera=None, gate=None, narrow=True, steer_fix=True):
     """lidar_drive.run with the light in front of the pilot. The loop, the limits and the motor stay those of lidar_drive."""
     try:
         camera = camera or LightCamera(args.log_dir)
@@ -172,6 +172,8 @@ def run(args, motor=None, camera=None, gate=None, narrow=True):
 
     def pilot(config, speed=None, stop_distance=0.25):
         plain = LidarPilot(config, speed, stop_distance)
+        if steer_fix:
+            plain.turn_gain = lidar_drive.TURN_GAIN  # the car's real steering, measured on 26/12
         joined = DecidePilot(add_narrow_gap(plain) if narrow else plain, gate or make_gate(), time.monotonic)
         camera.start(joined)
         return joined
@@ -190,9 +192,9 @@ def run(args, motor=None, camera=None, gate=None, narrow=True):
 def main(argv=None):
     lidar_drive.__doc__ = __doc__
     argv = list(sys.argv[1:] if argv is None else argv)
-    narrow = "--no-narrow" not in argv
-    lidar_drive.run = lambda args, motor=None: run(args, motor, narrow=narrow)
-    return lidar_drive.main([a for a in argv if a != "--no-narrow"])
+    narrow, steer_fix = "--no-narrow" not in argv, "--old-steer" not in argv
+    lidar_drive.run = lambda args, motor=None: run(args, motor, narrow=narrow, steer_fix=steer_fix)
+    return lidar_drive.main([a for a in argv if a not in ("--no-narrow", "--old-steer")])
 
 
 if __name__ == "__main__":

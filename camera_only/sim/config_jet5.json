@@ -1,6 +1,6 @@
 {
   "base": "config.json",
-  "provenance": "Only the values that differ from config.json. MEASURED = on the car or fitted on real pictures; ASSUMED = still to be measured. svg: 10 cm crosswalk bars (a real V12 frame gives 9 cm, config.json's drawing has 30 cm). camera: lens fit of runtime/jet5_v12.json from real frames, height confirmed at 0.104 m on another frame. pitch from the median horizon row (166 of 360). vehicle: ruler 18/12, turn tests 19/12, LiDAR to nose and tail 17/12, speed 0.87 of the command, braking table 18/12. signal: one real frame, about +-2 cm. lidar: 5 mm noise, a quarter of the bins empty; scan height ASSUMED. walls: height and place ASSUMED, except that the LiDAR road was 0.58 m wide by ruler.",
+  "provenance": "Only the values that differ from config.json. MEASURED = on the car or fitted on real pictures; ASSUMED = still to be measured. svg: 10 cm crosswalk bars (a real V12 frame gives 9 cm, config.json's drawing has 30 cm). camera: lens fit of runtime/jet5_v12.json from real frames, height confirmed at 0.104 m on another frame. pitch from the median horizon row (166 of 360). vehicle: ruler 18/12, turn tests 19/12, LiDAR to nose and tail 17/12, speed 0.87 of the command, braking table 18/12. turn_gain, turn_bias (path curvature = gain * angular + bias at any speed) and decision_delay_s (0.27 s in all from the middle of a sweep to the wheels) fitted on the eight LiDAR runs of 26/12 on another car, with ROS. signal: one real frame, about +-2 cm. lidar: 5 mm noise, a quarter of the bins empty; scan height ASSUMED. walls: height and place ASSUMED, except that the LiDAR road was 0.58 m wide by ruler.",
   "svg": "../../docs/jet5-v10/sa-ban-7x3m.svg",
   "print_levels": [[94, 95, 97], [222, 224, 226]],
   "camera": {
@@ -19,7 +19,10 @@
     "rear_m": 0.022,
     "speed_factor": 0.87,
     "motor_tau_s": 0.12,
-    "command_delay_s": 0.05
+    "command_delay_s": 0.05,
+    "decision_delay_s": 0.16,
+    "turn_gain": 6.5,
+    "turn_bias": 0.06
   },
   "signal": {
     "half_span_m": 0.32,

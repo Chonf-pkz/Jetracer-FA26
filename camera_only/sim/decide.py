@@ -112,8 +112,7 @@ class DecideWorld:
         self.yaw = math.radians(yaw + self.rng.uniform(-3, 3))
         self.v = self.wheel = self.t = self.path = 0.
         self.radius_factor = self.rng.uniform(.95, 1.05)
-        self.command = self.queued = (0., 0.)
-        self.queued_at = 0.
+        self.command, self.queue = (0., 0.), []  # commands on their way: (time they act, linear, angular)
         self.red_ages, self.reason, self.track = [], "running", [(self.x, self.y)]
 
     @property
@@ -124,20 +123,21 @@ class DecideWorld:
         c = self.car
         return footprint((self.x, self.y), self.yaw, c["front_m"], c["rear_m"], c["width_m"])
 
-    def send(self, linear, angular):
-        self.command = self.current()
-        self.queued, self.queued_at = (linear, angular), self.t + self.car["command_delay_s"]
+    def send(self, linear, angular, late=0.):
+        self.queue.append((self.t + late + self.car["command_delay_s"], linear, angular))
 
     def current(self):
-        return self.queued if self.t >= self.queued_at else self.command
+        while self.queue and self.t >= self.queue[0][0]:
+            self.command = self.queue.pop(0)[1:]
+        return self.command
 
     def advance(self, seconds, dt=.0125):
         c = self.car
         lock = math.atan(c["wheelbase_m"] / (c["min_radius_m"] * self.radius_factor))
         for _ in range(max(1, round(seconds / dt))):
             linear, angular = self.current()
-            if abs(linear) > .01:  # the board turns angular into a wheel angle; measured 19/12, full lock 20 degrees
-                want = math.atan(c["wheelbase_m"] * angular / abs(linear))
+            if abs(linear) > .01:  # the board turns angular alone into a wheel angle; full lock 20 degrees
+                want = math.atan(c["wheelbase_m"] * (c["turn_gain"] * angular + c["turn_bias"]))
                 self.wheel += (max(-lock, min(lock, want)) - self.wheel) * -math.expm1(-dt / c["steering_tau_s"])
             self.v += (c["speed_factor"] * linear - self.v) * -math.expm1(-dt / c["motor_tau_s"])
             old = self.corners()
@@ -192,12 +192,14 @@ class DecideWorld:
                             cv2.COLOR_RGB2BGR)
 
 
-def run(name, seed=0, seconds=60., speed=.3, setback=None, config=CONFIG, video=None, narrow=True):
+def run(name, seed=0, seconds=60., speed=.3, setback=None, config=CONFIG, video=None, narrow=True, steer_fix=True):
     scenario = SCENARIOS[name]
     light = bool(scenario.get("junction"))
     world = DecideWorld(scenario, seed, config, setback)
     clock = lambda: world.t  # noqa: E731
     driver = lidar_drive.Pilot(lidar_drive.load_config(str(ROOT / "configs" / "smartcity_gap.json")), speed, clock=clock)
+    if steer_fix:
+        driver.turn_gain = lidar_drive.TURN_GAIN
     if narrow:
         add_narrow_gap(driver)
     gate = make_gate()
@@ -216,7 +218,7 @@ def run(name, seed=0, seconds=60., speed=.3, setback=None, config=CONFIG, video=
                 break
         ranges = world.lidar.scan(before, world.pose, world.rng)
         decision, linear, angular = pilot.decide(ranges)
-        world.send(linear, angular)
+        world.send(linear, angular, world.car["decision_delay_s"])  # sweep, sums and messages take time
         clear = min(clear, min(ranges))
         rows.append(dict(t=round(world.t, 3), x=round(world.x, 3), y=round(world.y, 3), v=round(world.v, 3),
                          linear=round(linear, 3), angular=round(angular, 3), state=decision["state"],
