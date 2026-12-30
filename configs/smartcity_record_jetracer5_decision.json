@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "For a run with tools/decision_node.py running: the verified jetracer-5 topics plus the decision records, wheel odometry and motor values. /cmd_vel is idle until something drives the car.",
+  "description": "For a run with tools/lidar_drive_ros.py running: the verified jetracer-5 topics plus the decision records, wheel odometry and motor values. /cmd_vel is idle until something drives the car.",
   "topics": [
     "/scan",
     "/tf",

@@ -41,6 +41,7 @@ def collect():
 def build(out):
     files = collect()
     files["SHA256SUMS"] = "".join("{}  {}\n".format(hashlib.sha256(files[n]).hexdigest(), n) for n in sorted(files)).encode()
+    out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(str(out), "x", zipfile.ZIP_DEFLATED) as package:
         for name in sorted(files):
             package.writestr(name, files[name])

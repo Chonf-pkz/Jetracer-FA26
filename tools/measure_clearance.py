@@ -54,7 +54,7 @@ def main(argv=None):
     yaw = args.yaw
     if yaw is None:
         here = os.path.dirname(os.path.abspath(__file__))
-        # on the car the files sit flat next to decision_node.py; in the repo they are in configs/
+        # on the car the files sit flat next to this script; in the repo they are in configs/
         for path in (os.path.join(here, "smartcity_gap.json"), os.path.join(ROOT, "configs", "smartcity_gap.json")):
             if os.path.isfile(path):
                 with open(path) as stream:

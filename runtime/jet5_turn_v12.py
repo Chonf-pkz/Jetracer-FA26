@@ -1,7 +1,7 @@
 """V12 turn geometry: when to steer, whether it fits, when to reverse.
 
 Pure arithmetic without camera or motor, so the same code runs on the car, in
-the tests and in tools/simulate_turns_v12.py.
+the tests.
 
 Floor frame of one turn, mirrored so the turn always goes to +x. The inside
 island corner is (0, 0). The car arrives in +y direction on the road

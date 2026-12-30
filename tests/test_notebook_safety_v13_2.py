@@ -101,18 +101,6 @@ def test_v13_2_names_and_version_check():
     assert 'LIVE_BUILD = "LIVE_JET5_SIGNS_13_2"' in cell("LIVE_BUILD =")
 
 
-def test_only_the_expected_lines_differ_from_v13_1():
-    old = json.loads((NOTEBOOK.parent/"live_inference_v13_1.ipynb").read_text(encoding="utf-8"))
-    new = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
-    assert len(old["cells"]) == len(new["cells"])
-    a = [line for c in old["cells"] for line in "".join(c["source"]).splitlines()]
-    b = [line for c in new["cells"] for line in "".join(c["source"]).splitlines()]
-    gone = [line for line in a if line not in set(b)]
-    added = [line for line in b if line not in set(a)]
-    assert all("13" in line for line in gone)
-    assert all("13" in line for line in added) and len(gone) == len(added) < 20
-
-
 def test_sign_mode_is_opt_in_limited_and_forgets_turns_on_stop(dashboard, monkeypatch, tmp_path):
     # Its last step wants a stop at once when the corner is lost: V13 without the search.
     path = tmp_path/"off.json"

@@ -2,8 +2,8 @@
 """Keep the car in the middle of the road from one LiDAR scan. No camera, no map.
 
 Pure standard library, Python 2.7 and 3.6+, no ROS. Wraps a GapFollower and has
-the same interface (``decide``, ``lost_scan``, ``config``), so the node and the
-route follower can use either.
+the same interface (``decide``, ``lost_scan``, ``config``), so the driver
+can use either.
 
 Why: follow-the-gap steers to the *nearest free heading*, so on a straight road
 it drifts until a wall is close and then hugs it. This adds the missing term:
@@ -124,11 +124,9 @@ class CenteringFollower(object):
         self.previous = 0.0
         return self.gap.lost_scan()
 
-    def decide(self, angle_min, angle_increment, ranges, range_min, range_max, scan_age_s=0.0, **kwargs):
-        decision = self.gap.decide(angle_min, angle_increment, ranges, range_min, range_max,
-                                   scan_age_s=scan_age_s, **kwargs)
-        if (kwargs.get("target_heading") is not None or decision["state"] != FORWARD
-                or decision["reason"] != "clear"):
+    def decide(self, angle_min, angle_increment, ranges, range_min, range_max, scan_age_s=0.0):
+        decision = self.gap.decide(angle_min, angle_increment, ranges, range_min, range_max, scan_age_s=scan_age_s)
+        if decision["state"] != FORWARD or decision["reason"] != "clear":
             self.previous = decision["angular"]
             decision["center_mode"] = "follow_gap"
             return decision

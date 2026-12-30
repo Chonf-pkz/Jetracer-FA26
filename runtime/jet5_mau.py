@@ -1,4 +1,4 @@
-"""Overlay for the car at 192.168.137.220: colour of camera 5 and a green that may move.
+"""Overlay for the spare car: colour of jetracer-5 and a green that may move.
 
 Two things, both only inside the notebook which calls install():
 1. its lens has no shading table, so the picture turns pink towards the edges
@@ -82,7 +82,7 @@ def make_camera_class(base, config):
         def __init__(self, *args, **kwargs):
             self._gain = gain_map(config, kwargs.get("width", 640), kwargs.get("height", 360))
             super().__init__(*args, **kwargs)
-            print("Camera: đã bù ám hồng cho xe 192.168.137.220; đèn xanh nhận cả khi xe bị xê dịch")
+            print("Camera: đã bù ám hồng cho xe dự phòng; đèn xanh nhận cả khi xe bị xê dịch")
 
         def _read(self):
             return cv2.multiply(super()._read(), self._gain, dtype=cv2.CV_8U)

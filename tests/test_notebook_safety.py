@@ -5,6 +5,7 @@ Predictions are synthetic commands; no accuracy claim is made by these tests.
 """
 
 import ast
+import copy
 import csv
 import json
 import queue
@@ -179,7 +180,7 @@ def dashboard(request):
     temporary = tempfile.TemporaryDirectory(prefix="nb-")
     tmp_path = Path(temporary.name)
     frame = np.full((360, 640, 3), 60, dtype=np.uint8)
-    options = getattr(request, "param", {})
+    options = copy.deepcopy(getattr(request, "param", {}))  # other files collect these tests again
     backend = FakeBackend(options.get("model_id", "fake-steering"))
     candidate = FakeBackend("replacement-steering")
     registry = FakeRegistry(candidate)

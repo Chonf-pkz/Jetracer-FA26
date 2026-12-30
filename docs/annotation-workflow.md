@@ -8,7 +8,7 @@ OpenCV; they do not import PyTorch. Run them from the project root.
 ## 1. Create a small proposal batch
 
 ```powershell
-python -m training.annotations propose --dataset-dir "E:\CODE\Personal\JetRacer\FA26\Jetracer-FA26\dataset\track_lane_dataset\dataset_steering" --output-dir annotations/proposals/batch_001 --stride 20 --max-samples 120
+python -m training.annotations propose --dataset-dir "dataset/track_lane_dataset/dataset_steering" --output-dir annotations/proposals/batch_001 --stride 20 --max-samples 120
 ```
 
 `--stride` selects every Nth image from sorted image paths. `--max-samples` limits

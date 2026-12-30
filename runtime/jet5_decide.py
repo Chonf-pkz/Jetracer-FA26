@@ -20,7 +20,7 @@ def make_gate():
     """The light reader that ran on jetracer-5 (V12): lamp colour, crosswalk ahead and the measured horizon.
 
     The lamp must hang high enough for its size and the crosswalk must be seen twice, because a car that holds for
-    something red that is no lamp never leaves. Both come from the recordings of 24/12, where a red shopping bag stood on a table beside the course (docs/bai3-chay-xe.md).
+    something red that is no lamp never leaves. Both come from the recordings of 24/12, where a red shopping bag stood on a table beside the course (docs/decide.md).
     """
     from .jet5_center_v11 import RoadCenter
     from .jet5_lane_v11 import load_config

@@ -7,7 +7,7 @@ the physical question "is this the same corner, one step closer?" and keep
 counting distance after the corner has left the picture.
 
 Lens values: fitted on 11 frames of the V11 runs of 2026-12-24 against the
-7x3 m drawing (docs/jet5-v12/README.md). They hold for this camera only.
+7x3 m drawing (camera_only/sim/assets/sa-ban-7x3m.svg). They hold for this camera only.
 """
 from collections import deque, namedtuple
 import math

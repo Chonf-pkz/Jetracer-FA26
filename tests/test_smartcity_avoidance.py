@@ -135,7 +135,7 @@ class AvoidanceTests(unittest.TestCase):
 
 try:
     import numpy as np
-    from tests.test_smartcity_replay_bag import HAVE_LIBS
+    from test_smartcity_replay_bag import HAVE_LIBS
 except ImportError:  # pragma: no cover
     HAVE_LIBS = False
 
@@ -143,7 +143,7 @@ except ImportError:  # pragma: no cover
 @unittest.skipUnless(HAVE_LIBS, "rosbags is needed (requirements-smartcity-laptop.txt)")
 class RunOnBagTests(unittest.TestCase):
     def test_writes_one_log_line_per_scan_and_never_overwrites(self):
-        from tests import test_smartcity_replay_bag as bags
+        import test_smartcity_replay_bag as bags
         from tools import run_avoidance_on_bag as runner
         with tempfile.TemporaryDirectory() as directory:
             bag, log = os.path.join(directory, "t.bag"), os.path.join(directory, "d.jsonl")

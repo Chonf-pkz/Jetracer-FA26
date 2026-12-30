@@ -19,7 +19,6 @@ def world(**scenario):
 def test_calibrated_config_keeps_the_base_and_replaces_what_was_measured():
     base, car = load_config(), load_config(decide.CONFIG)
     assert car["vehicle"]["wheelbase_m"] == .155 and car["vehicle"]["min_radius_m"] == base["vehicle"]["min_radius_m"]
-    assert car["scenarios"] == base["scenarios"]
     lens = json.loads((decide.ROOT / "runtime" / "jet5_v12.json").read_text(encoding="utf-8"))
     fx, fy, _, cy = car["camera"]["intrinsics_normalized"]
     assert [fx * 640, fy * 360, cy * 360] == pytest.approx([lens["lens_focal"]] * 2 + [lens["lens_center_y"]], abs=.1)

@@ -1,6 +1,6 @@
 # JetRacer R5 – thử rẽ 90° bằng camera
 
-Gói thử cho sa bàn một làn rộng 60 cm có hai viền cam. Cài cạnh bản clean 092128 đã có trong `/home/jetson/Dekisugi`. Gói dùng lại engine, mô hình biển, trình lấy ảnh và cấu hình camera trên xe. Các tệp bộ điều khiển R5 dùng tên riêng. Gói cập nhật cầu nối ROS để R5 có thể yêu cầu trần tốc độ theo từng phiên. Chạy lại `camera_drive_test.py --clean` để quay về bộ điều khiển trước.
+Gói thử cho sa bàn một làn rộng 60 cm có hai viền cam. Cài cạnh bản clean 092128 đã có trong `/home/jetson/Dekisugi`. Gói dùng lại engine, mô hình biển, trình lấy ảnh và cấu hình camera trên xe. Các tệp bộ điều khiển R5 dùng tên riêng. Gói cập nhật cầu nối ROS để R5 có thể yêu cầu trần tốc độ theo từng phiên.
 
 **Hãy bắt đầu ở chế độ so sánh, động cơ tắt.** R5 chưa được xác minh trên Jetson hay trên xe. Bộ kiểm tra chỉ xét các biên đã nhận ra trên ảnh và một số điểm thân xe. Xe có thể lọt biên khi mất vạch, sai phép chiếu, trượt bánh hoặc trễ cơ cấu. Phần này chưa xử lý chướng ngại vật, đèn giao thông hay chọn làn phải trên đường hai chiều. Chỉ cho phép lùi tay riêng sau khi đã thoát tự lái.
 

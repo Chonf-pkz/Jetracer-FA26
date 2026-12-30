@@ -108,7 +108,7 @@ class GapFollower(object):
         self._last_angular = 0.0
         self._hold_left = 0
         # Headings, in the CAR frame now (degrees, + is left), that proved impossible to drive through: a list of
-        # (centre_deg, half_width_deg). Set by runtime/recovery.py after the car got stuck facing one; free mode only.
+        # (centre_deg, half_width_deg). Set by the driver after the car got stuck facing one.
         self.banned_headings = []
         step, limit = self.config["heading_step_deg"], self.config["max_heading_deg"]
         headings = [0.0]
@@ -136,13 +136,12 @@ class GapFollower(object):
             free[heading] = nearest
         return free
 
-    def decide(self, angle_min, angle_increment, ranges, range_min, range_max, scan_age_s=0.0,
-               target_heading=None, detour=None, cornering=False, direction_only=False):
+    def decide(self, angle_min, angle_increment, ranges, range_min, range_max, scan_age_s=0.0):
         config = self.config
         points, valid = scan_points(angle_min, angle_increment, ranges, range_min, range_max, config)
         clusters = obstacle_clusters(points, config)
         free = self.free_by_heading([point for cluster in clusters for point in cluster])
-        if self.high_speed_trial or detour is not None or direction_only:
+        if self.high_speed_trial:
             # An isolated close return in the straight corridor still limits a fast approach.
             front = config["car_front_m"]
             half = config["car_half_width_m"] + config["safety_margin_m"]
@@ -154,16 +153,8 @@ class GapFollower(object):
             state, reason = self._stop("scan_too_old")
         elif valid < config["min_valid_fraction"]:
             state, reason = self._stop("too_few_valid_returns")
-        elif target_heading is None:
-            state, reason, heading = self._choose(free)
         else:
-            def observed(heading):
-                return self._heading_observed(angle_min, angle_increment, ranges, range_min, range_max, heading)
-
-            if direction_only:
-                state, reason, heading = self._choose_direction(free, target_heading, observed, cornering)
-            else:
-                state, reason, heading = self._choose_route(free, target_heading, detour, observed, cornering)
+            state, reason, heading = self._choose(free)
         linear, angular = self._command(state, heading)
         if self.adaptive_speed and state != STOP:
             available = min(free[0.0], free[heading])
@@ -186,8 +177,6 @@ class GapFollower(object):
                     if linear == 0:
                         state, reason = self._stop("braking_clearance")
                         heading, angular = 0.0, 0.0
-        if reason in ("route_corner", "route_detour", "route_rejoin", "route_direction_turn", "route_direction_avoid"):
-            linear = min(linear, config["slow_speed"])
         rate = config.get("steer_rate", 0.0)
         if state == STOP:
             self._last_angular = 0.0
@@ -312,82 +301,6 @@ class GapFollower(object):
         if heading > 0:
             return AVOID_LEFT, "gap_left", heading
         return AVOID_RIGHT, "gap_right", heading
-
-    def _choose_route(self, free, target, detour=None, observed=None, cornering=False):
-        config = self.config
-        if free[0.0] < config["stop_distance_m"]:
-            return self._stop("obstacle_too_close") + (0.0,)
-        if abs(target) > 65.0:
-            return self._stop("route_behind_car") + (0.0,)
-        desired = max(-45.0, min(45.0, target))
-        forward = [h for h in free if abs(h) <= 45.0]
-        nearest = min(forward, key=lambda h: abs(h - desired))
-        candidates = [h for h in forward if abs(h - desired) <= 15.0 and free[h] >= config["go_distance_m"]]
-        mode = "route_corner" if cornering else "route_tracking"
-        if detour is not None:
-            probe, side, can_rejoin = detour
-            if side and can_rejoin and free[nearest] >= config["go_distance_m"]:
-                candidates = [h for h in candidates if probe(h) is not None and observed(h)]
-                if candidates:
-                    mode = "route_rejoin"
-            if mode != "route_rejoin" and (side or free[nearest] < config["go_distance_m"]):
-                heading = self._detour_heading(forward, free, desired, probe, side, observed)
-                if heading is None:
-                    return self._stop("route_blocked") + (0.0,)
-                candidates = [heading]
-                mode = "route_detour"
-        if not candidates:
-            return self._stop("route_blocked") + (0.0,)
-        heading = min(candidates, key=lambda h: (abs(h - desired), -free[h]))
-        if heading == 0:
-            state = FORWARD if mode == "route_tracking" and free[0.0] >= config["slow_distance_m"] else SLOW
-        else:
-            state = AVOID_LEFT if heading > 0 else AVOID_RIGHT
-        return state, mode, heading
-
-    def _choose_direction(self, free, target, observed, cornering):
-        config = self.config
-        if free[0.0] <= config["stop_distance_m"]:
-            return self._stop("obstacle_too_close") + (0.0,)
-        desired = max(-45.0, min(45.0, target))
-        headings = [h for h in free if abs(h) <= 45.0 and free[h] >= config["go_distance_m"]]
-        if abs(target) > 65.0:
-            headings = [h for h in headings if h * target > 0.0 and abs(h) >= 15.0]
-
-        def score(heading):
-            changes_side = heading * self.previous_heading < 0.0 and abs(heading - desired) > 15.0
-            return (abs(heading - desired) + (KEEP_SIDE_PENALTY_DEG if changes_side else 0.0), -free[heading])
-
-        heading = next((h for h in sorted(headings, key=score) if observed(h)), None)
-        if heading is None:
-            return self._stop("route_blocked") + (0.0,)
-        self.previous_heading = heading
-        mode = "route_direction"
-        if abs(heading - desired) > 15.0:
-            mode = "route_direction_avoid"
-        elif cornering or abs(target) > 35.0:
-            mode = "route_direction_turn"
-        if heading == 0.0:
-            state = FORWARD if mode == "route_direction" and free[0.0] >= config["slow_distance_m"] else SLOW
-        else:
-            state = AVOID_LEFT if heading > 0.0 else AVOID_RIGHT
-        return state, mode, heading
-
-    def _detour_heading(self, headings, free, desired, probe, side, observed):
-        candidates = []
-        for heading in headings:
-            if free[heading] < self.config["go_distance_m"]:
-                continue
-            offset = probe(heading)
-            if offset is None or (side and side * offset < 0.10) or (not side and abs(offset) < 0.12):
-                continue
-            # Maintain lateral room to clear the obstacle until the path back opens.
-            score = (abs(abs(offset) - 0.28), abs(heading - desired), -free[heading])
-            candidates.append((score, heading))
-        for _, heading in sorted(candidates):
-            if observed(heading):
-                return heading
-        return None
 
     def _command(self, state, heading):
         config = self.config

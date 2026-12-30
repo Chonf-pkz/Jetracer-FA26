@@ -2,7 +2,7 @@
 
 On a car with ROS use lidar_drive_ros.py: it drives with the Pilot below, which therefore also runs on Python 2.7.
 
-Reads the RPLIDAR A1 on /dev/ttyACM1 directly, runs the same follow-the-gap logic as decision_node.py --gap and
+Reads the RPLIDAR A1 on /dev/ttyACM1 directly, runs the follow-the-gap logic of runtime/gap_follow.py and
 sends speed and steering to the motor board on /dev/ttyACM0 with the protocol of Waveshare's jetracer.cpp.
 
   python3 lidar_drive.py                    watch only: prints and logs decisions, the motor port is never opened

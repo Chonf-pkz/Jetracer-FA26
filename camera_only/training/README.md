@@ -46,7 +46,7 @@ Tốc độ đề xuất là giới hạn thấp nhất theo độ cong, vùng t
 | `direction_ahead` | Xác nhận biển hoặc ký hiệu mặt đường đã gán nhãn `road_one_way` hay `road_two_way` qua ba lần quan sát liên tiếp với hộp giới hạn nhất quán. Thiếu, mâu thuẫn hoặc quá hạn 0,8 giây thì trả `unknown`. |
 | `road_direction` | Mặc định `unknown`. Chỉ dùng `--direction-scope current` khi nhãn đã được xác minh là chỉ **đoạn xe đang chạy**. Biển `no_entry`, mũi tên `straight` và vạch giữa đều có ngữ nghĩa riêng. |
 
-Sa bàn mẫu đang dùng chưa có vạch chia làn. Biên mặt đường xác định hành lang có thể đi. Để giữ đúng phía trên đoạn hai chiều, cần xác nhận luật và bề rộng có thể đi của đoạn đó trước khi tạo quỹ đạo. Tài liệu Smart City của đội mô tả sơ đồ thi là lưới đường hai chiều và liệt kê STOP, giới hạn tốc độ, rẽ trái, rẽ phải, đi thẳng, cấm đi ngược chiều và người đi bộ. Khi ảnh không có dấu hiệu phân biệt chiều lưu thông, camera trả `unknown`. [Ngữ cảnh Smart City của đội](../../docs/smartcity-project-context.md) · [OpenCV HSV](https://docs.opencv.org/4.x/da/d97/tutorial_threshold_inRange.html) · [YOLOv8](https://docs.ultralytics.com/models/yolov8)
+Sa bàn mẫu đang dùng chưa có vạch chia làn. Biên mặt đường xác định hành lang có thể đi. Để giữ đúng phía trên đoạn hai chiều, cần xác nhận luật và bề rộng có thể đi của đoạn đó trước khi tạo quỹ đạo. Tài liệu Smart City của đội mô tả sơ đồ thi là lưới đường hai chiều và liệt kê STOP, giới hạn tốc độ, rẽ trái, rẽ phải, đi thẳng, cấm đi ngược chiều và người đi bộ. Khi ảnh không có dấu hiệu phân biệt chiều lưu thông, camera trả `unknown`. · [OpenCV HSV](https://docs.opencv.org/4.x/da/d97/tutorial_threshold_inRange.html) · [YOLOv8](https://docs.ultralytics.com/models/yolov8)
 
 ## Ghi dữ liệu trực tiếp về PC
 

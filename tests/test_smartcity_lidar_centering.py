@@ -98,10 +98,6 @@ class CenteringTests(unittest.TestCase):
         self.assertEqual(decision["center_mode"], "follow_gap")
         self.assertNotEqual(decision["reason"], "center_both")
 
-    def test_route_mode_is_not_touched(self):
-        decision = self.decide(walls(left=0.55, right=-0.21), target_heading=0.0)
-        self.assertEqual(decision["center_mode"], "follow_gap")
-
     def test_old_scan_stops(self):
         with mock.patch("runtime.gap_follow.scan_points", lambda *args: ([], 1.0)):
             decision = self.follower.decide(0.0, 0.0, [], 0.0, 1.0, scan_age_s=5.0)

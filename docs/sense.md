@@ -1,8 +1,15 @@
-# Ngày thi 26/12: bài chỉ dùng LiDAR, xe có ROS
+# SENSE: tự lái và né vật cản bằng LiDAR
 
-**Chỉ có 10 phút: dùng [sang-mai-10-phut.md](sang-mai-10-phut.md).**
+Mỗi vòng quét, xe đo khoảng trống theo từng hướng, giữ giữa hai vách, chọn khe đi được và giới hạn tốc độ theo quãng trống phía trước. Bị chặn thì xe tìm đường lùi ra ngay trên vòng quét hiện tại. Không có bản đồ và không ghi nhớ tuyến.
 
-Bộ lái `tools/lidar_drive.py`, chạy qua ROS bằng `tools/lidar_drive_ros.py`. **Mới đạt trên mô phỏng.** Ô ☐ phải làm trên xe thật trước khi tin.
+| Phần | Mã nguồn |
+|---|---|
+| Bộ lái, tìm đường ra, đọc LiDAR và motor không cần ROS | `tools/lidar_drive.py` |
+| Cùng bộ lái đó qua ROS 1 (`/scan` vào, `/cmd_vel` ra) | `tools/lidar_drive_ros.py`, `tools/thi.sh` |
+| Chọn khe theo hướng | `runtime/gap_follow.py` |
+| Giữ giữa đường | `runtime/lidar_centering.py` |
+
+**Đã chạy trên xe (26/12/2026):** 4 lượt trên sa bàn thật, mỗi lượt 46 đến 86 giây, lệnh tốc độ cao nhất 0,30 đến 0,79 m/s. `--steer-fix` (sửa lệnh lái theo tốc độ) thêm sau các lượt này và **mới kiểm thử giả lập**.
 
 ## 1. Cài lên xe (laptop, thư mục repo; ssh hỏi mật khẩu một lần)
 
@@ -17,21 +24,21 @@ Các lệnh còn lại chạy **trên xe**, trong `~/Dekisugi/lidar-thi`.
 
 ## Chuyển giữa bài camera và bài LiDAR
 
-Hai bài thi riêng (người dùng xác nhận 25/12), hai chương trình riêng. **Không bao giờ bật cùng lúc**: cả hai đều điều khiển motor.
+Hai chương trình riêng. **Không bao giờ bật cùng lúc**: cả hai đều điều khiển motor.
 
 - **Camera → LiDAR:** trong notebook camera bấm STOP, rồi Kernel → Shutdown (đóng tab là chưa đủ). Sau đó làm mục 2.
-- **LiDAR → camera:** đợi dòng `Log:`, Ctrl+C **một lần** ở cửa sổ `thi.sh ros` và đợi nó thoát hẳn (hoặc bấm **Dừng phiên** nếu bật bằng notebook F2). Sau đó mới mở notebook camera.
+- **LiDAR → camera:** đợi dòng `Log:`, Ctrl+C **một lần** ở cửa sổ `thi.sh ros` và đợi nó thoát hẳn. Sau đó mới mở notebook camera.
 - Kiểm tra ROS đã tắt: `pgrep -af roslaunch` không in ra gì.
 
 ## 2. Bật ROS
 
-Bật bằng nút trong notebook F2, hoặc ở một cửa sổ riêng:
+Ở một cửa sổ riêng:
 
 ```bash
 bash thi.sh ros
 ```
 
-Đừng bật cả hai. Đừng chạy `lidar_drive.py` khi ROS đang bật, và đừng gạt công tắc LiDAR.
+Đừng chạy `lidar_drive.py` khi ROS đang bật, và đừng gạt công tắc LiDAR.
 
 ## 3. Kiểm tra (khoảng 5 phút)
 
@@ -53,7 +60,7 @@ setsid nohup bash thi.sh --drive --speed 0.5 --duration 230 --bag > logs/luot1.t
 - Đợi dòng `Log:` trong `luot1.txt` rồi mới tắt xe, để bag đóng xong.
 - Lượt sau đổi `luot1` thành `luot2`.
 
-Trong `logs`: `decision_*.jsonl` (mỗi dòng: mốc scan, 360 khoảng cách LiDAR, quyết định, lệnh gửi, tốc độ xe báo về) và `run_*.bag` (`/scan`, `/cmd_vel`, `/smartcity/decision`, `/odom_raw`). BTC đòi cả camera thì đổi `--bag` thành `--bag-camera` (khoảng 1,1 GB mỗi phút, cần trống 6 GB).
+Trong `logs`: `decision_*.jsonl` (mỗi dòng: mốc scan, 360 khoảng cách LiDAR, quyết định, lệnh gửi, tốc độ xe báo về) và `run_*.bag` (`/scan`, `/cmd_vel`, `/smartcity/decision`, `/odom_raw`). Cần ghi cả camera thì đổi `--bag` thành `--bag-camera` (khoảng 1,1 GB mỗi phút, cần trống 6 GB).
 
 ## 5. Chỉ có 1 đến 2 lần chạy lại thì chỉnh gì
 
@@ -77,5 +84,5 @@ setsid nohup python3 -u lidar_drive.py --drive --speed 0.5 --duration 230 > logs
 
 ## Giới hạn
 
-- Không thấy vật gần hơn 15 cm tính từ tâm LiDAR. Vật thấp hơn mặt quét: người dùng báo bài này không có.
+- Không thấy vật gần hơn 15 cm tính từ tâm LiDAR. Vật thấp hơn mặt quét: xe không tránh được.
 - Không có bản đồ, không biết tuyến phải đi hay hết vòng.
