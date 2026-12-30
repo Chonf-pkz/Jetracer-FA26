@@ -1,4 +1,4 @@
-# JetRacer tự lái – Đội Dekisugi
+# Jetson AI Racer Challenge
 
 Phần mềm cho xe NVIDIA JetRacer trong cuộc thi **Jetson AI Racer Challenge – Fall 2026** (Đại học FPT TP.HCM). Xe tự bám làn trên đường đua, đọc biển báo và đèn giao thông bằng camera, né vật cản bằng LiDAR.
 
@@ -7,7 +7,9 @@ Phần mềm cho xe NVIDIA JetRacer trong cuộc thi **Jetson AI Racer Challenge
 | **Lê Nhật Khanh** | SE203650 | Speed Track, Smart City (See, Decide) |
 | **Hồ Lê Thiên An** | SE201566 | Speed Track, Smart City (Sense, Decide) |
 
-**Trường:** Đại học FPT (FPT University). **Kết quả:** top 4 Speed Track vòng loại, vào chung kết.
+**Trường:** Đại học FPT (FPT University). 
+**Kết quả:** top 4 Speed Track vòng loại, vào chung kết.
+**Đội:** Dekisugi.
 
 ## Bài toán
 
