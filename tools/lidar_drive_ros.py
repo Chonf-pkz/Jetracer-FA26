@@ -7,6 +7,7 @@ Start `roslaunch jetracer slam.launch` (or the F2 notebook's ROS button) first; 
   thi.sh                              watch only: decides and logs, /cmd_vel is never advertised
   thi.sh --bench                      WHEELS OFF THE GROUND: left, right, stand still, backward
   thi.sh --drive --speed V            drives itself until Ctrl+C (or --duration seconds)
+  thi.sh --drive --speed V --steer-fix   the same with the steering corrected for the speed
   thi.sh --drive --speed V --bag      also records /scan, /cmd_vel, the decisions and /odom_raw with rosbag
   thi.sh --selftest                   no ROS needed, nothing moves: escapes from a simulated dead end
 
@@ -234,6 +235,8 @@ def run(args):
             bag = start_bag(os.path.join(os.path.abspath(args.log_dir), "run_{}.bag".format(name)), args.bag_camera)
         log = DecisionLog(path, asynchronous=True)
         pilot = ld.Pilot(ld.load_config(args.config), args.speed, args.stop_distance)
+        if args.steer_fix:
+            pilot.turn_gain = ld.TURN_GAIN
         driver = Driver(pilot, log, decisions.publish, motor, args.lidar_yaw)
         began = last = ld.clock_s()
         go_at = began + args.countdown if args.drive else None

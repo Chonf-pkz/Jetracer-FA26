@@ -44,6 +44,7 @@ BINS = 360
 RANGE_MIN_M, RANGE_MAX_M = 0.15, 12.0
 MIN_SWEEP_POINTS = 60
 MAX_ANGULAR = 0.9
+TURN_GAIN = 6.5          # 1/m of path curvature per unit of angular AT ANY SPEED: eight runs of 26/12, and 19/12
 MAX_REVERSE_MPS = 0.25
 MIN_TURN_RADIUS_M = 0.42  # measured on jetracer-5
 ASSUMED_BRAKING = 1.0    # m/s2, on purpose far below jetracer-5, which stopped from 0.8 m/s in 0.13 m (smartcity_braking.json)
@@ -520,6 +521,11 @@ class WayOut(object):
 class Pilot(object):
     """Sweeps in, (decision, linear, angular) out."""
 
+    # Everything here means angular / linear as the path's curvature, but the car takes the wheel angle from angular
+    # alone: at 0.15 m/s that is the same, at 0.5 m/s it steers three times too hard. TURN_GAIN here corrects it. None
+    # keeps the commands of the runs of 26/12 as they were.
+    turn_gain = None
+
     def __init__(self, config, speed=None, stop_distance=0.25, clock=clock_s):
         config = dict(config, stop_distance_m=stop_distance)
         if speed is not None:
@@ -542,7 +548,10 @@ class Pilot(object):
     def decide(self, ranges, driving=True):
         follower = self.recovery if driving else self.eyes
         decision = follower.decide(-math.pi, 2 * math.pi / BINS, self.fill(ranges), RANGE_MIN_M, RANGE_MAX_M)
-        return decision, decision["linear"], self.steer(decision)
+        linear, angular = decision["linear"], self.steer(decision)
+        if self.turn_gain and linear:
+            angular = max(-0.4, min(0.4, angular / abs(linear) / self.turn_gain))  # full lock is at about 0.34
+        return decision, linear, angular
 
     def lost(self):
         self.previous = None
@@ -745,6 +754,8 @@ def run(args, motor=None):
     import select
     import termios
     pilot = Pilot(load_config(args.config), args.speed, args.stop_distance)
+    if getattr(args, "steer_fix", False):
+        pilot.turn_gain = TURN_GAIN
     max_age = pilot.config["max_scan_age_s"]
     os.makedirs(args.log_dir, exist_ok=True)
     path = os.path.join(args.log_dir, "decision_noros_{}.jsonl".format(time.strftime("%Y%m%dT%H%M%S")))
@@ -836,6 +847,8 @@ def add_drive_args(parser):
     parser.add_argument("--duration", type=float, help="seconds; default: until Ctrl+C when driving, 20 when watching")
     parser.add_argument("--countdown", type=float, default=5.0)
     parser.add_argument("--stop-distance", type=float, default=0.25, help="metres ahead of the bumper (default 0.25)")
+    parser.add_argument("--steer-fix", action="store_true",
+                        help="steer by what the car really does with angular (measured 26/12); for more than 0.3 m/s")
     local = os.path.join(HERE, "smartcity_gap.json")
     parser.add_argument("--config", default=local if os.path.isfile(local) else
                         os.path.join(ROOT, "configs", "smartcity_gap.json"))
